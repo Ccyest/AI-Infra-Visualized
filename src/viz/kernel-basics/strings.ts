@@ -33,7 +33,6 @@ export const LAYER = {
   formula: { zh: "计算", en: "Computes" },
   shape: { zh: "形状", en: "Shapes" },
   group: { zh: "SGLang 分组", en: "SGLang group" },
-  pick: { zh: "点一个算子查看", en: "Select an operator" },
 } as const;
 
 export const LAYER_OPS: LayerOp[][] = [
