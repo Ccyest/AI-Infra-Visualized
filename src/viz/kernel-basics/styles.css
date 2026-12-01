@@ -1,0 +1,143 @@
+.kb-viz { --kb-read: var(--series-1); --kb-write: var(--series-2); --kb-weight: var(--series-3); }
+.kb-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+
+/* 步骤说明:与 bcg-step-desc 同款 */
+.kb-step-desc {
+  margin-top: 0.9rem;
+  font-size: 0.9rem;
+  color: var(--ink);
+  border-left: 3px solid var(--accent);
+  padding: 0.25rem 0 0.25rem 0.7rem;
+  min-height: 1.6em;
+  overflow-wrap: anywhere;
+}
+
+/* 数值格 */
+.kb-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.1rem;
+  height: 2.1rem;
+  border: 1px solid var(--grid);
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--surface);
+  transition: background 0.25s ease, border-color 0.25s ease;
+}
+.kb-cell.is-read { border-color: var(--kb-read); background: color-mix(in srgb, var(--kb-read) 16%, var(--surface)); }
+.kb-cell.is-write { border-color: var(--kb-write); background: color-mix(in srgb, var(--kb-write) 16%, var(--surface)); font-weight: 650; }
+.kb-cell.is-weight { border-color: var(--kb-weight); background: color-mix(in srgb, var(--kb-weight) 12%, var(--surface)); }
+.kb-cell.is-empty { border-style: dashed; }
+.kb-cell.kb-scalar { min-width: 4.4rem; padding: 0 0.7rem; white-space: pre; }
+
+/* 图 1:一层 decoder */
+.kb-layer { display: grid; gap: 0.7rem; margin: 0.4rem 0 0.9rem; }
+.kb-layer-row { display: grid; grid-template-columns: 7.5rem 1fr; align-items: center; gap: 0.6rem; }
+.kb-layer-name { font-size: 0.8rem; color: var(--muted); }
+.kb-layer-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.kb-arrow { color: var(--muted); font-size: 0.85rem; }
+.kb-op {
+  border: 1.5px solid var(--kb-color);
+  background: color-mix(in srgb, var(--kb-color) 10%, var(--surface));
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+.kb-op:hover { background: color-mix(in srgb, var(--kb-color) 20%, var(--surface)); }
+.kb-op[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--kb-color) 28%, var(--surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--kb-color) 45%, transparent);
+  font-weight: 650;
+}
+.kb-inspector {
+  display: grid;
+  grid-template-columns: 1.3fr 1.2fr 1fr;
+  gap: 0.6rem 1.2rem;
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border-left: 3px solid;
+  background: color-mix(in srgb, var(--muted) 7%, var(--surface));
+  border-radius: 0 8px 8px 0;
+}
+.kb-inspector dt { font-size: 0.72rem; color: var(--muted); margin-bottom: 0.15rem; }
+.kb-inspector dd { margin: 0; font-size: 0.84rem; color: var(--ink); overflow-wrap: anywhere; }
+
+/* 图 2:GEMM */
+.kb-gemm { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.6rem 1rem; margin: 0.5rem 0; }
+.kb-matrix { display: flex; flex-direction: column; align-items: center; gap: 0.35rem; }
+.kb-matrix-name { font-size: 0.78rem; color: var(--muted); }
+.kb-matrix-grid { display: grid; gap: 4px; }
+.kb-operator { font-size: 1.2rem; color: var(--muted); margin-top: 1.2rem; }
+
+/* 图 3、4:按行排的数值 */
+.kb-rows { display: grid; gap: 5px; }
+.kb-row { display: grid; grid-template-columns: 5.2rem 1fr; align-items: center; gap: 0.5rem; transition: opacity 0.3s ease; }
+.kb-row.is-hidden { opacity: 0.25; }
+.kb-row-name { font-size: 0.78rem; color: var(--muted); text-align: right; overflow-wrap: anywhere; }
+.kb-row.is-active .kb-row-name { color: var(--ink); font-weight: 650; }
+.kb-row-cells { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; max-width: 44rem; }
+.kb-row-cells .kb-cell { min-width: 0; }
+.kb-row-cells .kb-scalar { grid-column: 1 / -1; justify-self: start; }
+.kb-row.is-active .kb-cell:not(.is-read):not(.is-write):not(.is-weight) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+}
+
+/* 图 4:grid / block / 线程 */
+.kb-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0.3rem 0 0.8rem; }
+.kb-panel-name { font-size: 0.78rem; color: var(--muted); }
+.kb-strip .kb-panel-name { margin-right: 0.3rem; }
+.kb-block-chip {
+  border: 1px solid var(--grid);
+  border-radius: 6px;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.78rem;
+  color: var(--ink-2);
+  transition: border-color 0.25s ease, background 0.25s ease;
+}
+.kb-block-chip.is-open { border-color: var(--ink-2); color: var(--ink); font-weight: 650; }
+.kb-block-chip.is-active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.kb-run { display: grid; gap: 0.8rem; }
+.kb-panel { border: 1px solid var(--grid); border-radius: 10px; padding: 0.6rem 0.7rem 0.7rem; }
+.kb-panel .kb-panel-name { display: block; margin-bottom: 0.5rem; }
+.kb-panel-block { border-color: var(--ink-2); }
+.kb-thread { text-align: center; font-size: 0.72rem; color: var(--muted); }
+
+/* 图 5:fusion */
+.kb-switch { display: inline-flex; gap: 0.4rem; }
+.kb-switch [aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.kb-scroll { overflow-x: auto; overscroll-behavior-x: contain; }
+.kb-fusion { display: block; width: 100%; min-width: 520px; }
+.kb-fusion text { fill: var(--ink); font: 14px system-ui, sans-serif; }
+.kb-fusion .kb-svg-label { fill: var(--muted); font-size: 12px; }
+.kb-fusion .kb-kernel-name { font: 600 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.kb-hbm { fill: color-mix(in srgb, var(--muted) 8%, var(--surface)); stroke: var(--grid); }
+.kb-slot { fill: var(--surface); stroke: var(--axis); }
+.kb-kernel { fill: color-mix(in srgb, var(--series-3) 12%, var(--surface)); stroke: var(--series-3); stroke-width: 1.5; }
+.kb-flow { stroke-width: 2; fill: none; }
+.kb-flow-read { stroke: var(--kb-read); }
+.kb-flow-write { stroke: var(--kb-write); }
+.kb-head-read { fill: var(--kb-read); }
+.kb-head-write { fill: var(--kb-write); }
+
+/* 正文里的术语表:窄屏横向滚动 */
+.kb-glossary { overflow-x: auto; overscroll-behavior-x: contain; }
+.kb-glossary table { width: 100%; min-width: 620px; }
+
+@media (max-width: 560px) {
+  .kb-layer-row { grid-template-columns: 1fr; gap: 0.25rem; }
+  .kb-inspector { grid-template-columns: 1fr; }
+  .kb-row { grid-template-columns: 3.4rem 1fr; gap: 0.3rem; }
+  .kb-cell { height: 1.8rem; font-size: 0.72rem; }
+  .kb-row-cells { gap: 2px; }
+}

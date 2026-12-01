@@ -1,0 +1,183 @@
+---
+title: "GPU kernels behind SGLang: GEMM, RMSNorm, GGUF, and how a kernel runs"
+description: "Every token SGLang generates passes through a chain of small GPU programs called kernels. Their names show up in every discussion of inference speed: GEMM, RMSNorm, SiLU, FP8, GGUF. But what does each one compute, and which of them is not a kernel at all? This article walks through one decoder layer, explains each term in plain words, then follows a single RMSNorm kernel down to GPU threads and memory to show why these small functions keep getting rewritten."
+publishedDate: "2026-12-01"
+order: 12
+concepts: []
+tryOnSglang: "https://github.com/sgl-project/sglang"
+references:
+  - label: "SGLang: the sglang.kernels namespace"
+    url: "https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/README.md"
+  - label: "sglang#29630: [RFC] Introduce a unified sglang.kernels namespace for kernel organization and dispatch"
+    url: "https://github.com/sgl-project/sglang/issues/29630"
+  - label: "SGLang: Development Guide for JIT Kernels"
+    url: "https://docs.sglang.io/docs/developer_guide/development_jit_kernel_guide"
+  - label: "SGLang: Quantization"
+    url: "https://docs.sglang.io/docs/advanced_features/quantization"
+  - label: "SGLang: Model Loading"
+    url: "https://docs.sglang.io/docs/advanced_features/model_loading"
+  - label: "NVIDIA: CUDA Programming Guide"
+    url: "https://docs.nvidia.com/cuda/cuda-programming-guide/index.html"
+  - label: "NVIDIA: H100 specifications"
+    url: "https://www.nvidia.com/en-us/data-center/h100/"
+  - label: "Netlib: BLAS GEMM reference"
+    url: "https://www.netlib.org/lapack/explore-html/dd/d09/group__gemm.html"
+  - label: "GGML: GGUF file format specification"
+    url: "https://github.com/ggml-org/ggml/blob/master/docs/gguf.md"
+  - label: "Triton documentation"
+    url: "https://triton-lang.org/main/index.html"
+---
+
+import LayerMapViz from "../../../viz/kernel-basics/LayerMapViz";
+import GemmViz from "../../../viz/kernel-basics/GemmViz";
+import RmsNormViz from "../../../viz/kernel-basics/RmsNormViz";
+import KernelRunViz from "../../../viz/kernel-basics/KernelRunViz";
+import FusionViz from "../../../viz/kernel-basics/FusionViz";
+
+## Background
+
+When SGLang serves a request, the model runs as a stack of layers. Each layer is a short list of math operations: normalize a vector, multiply by a weight matrix, apply attention, add the result back. PyTorch describes these operations. The GPU still needs a program for each one. That program is a **kernel**: a function compiled for the GPU. The CPU launches it, and thousands of GPU threads run the same function at once, each on a different part of the data.
+
+It helps to separate two words. An **operator** is a definition of what to compute, such as RMSNorm. A **kernel** is one implementation of that operator for one kind of hardware. One operator can have several kernels. SGLang keeps its kernels under [`sglang.kernels.ops`](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/README.md), grouped by what they compute: `gemm`, `layernorm`, `attention`, `activation`, `moe`, `sampling`, `quantization`, and more.
+
+We start with the names, because most of them are simpler than they sound. Then we look closely at two operators, GEMM and RMSNorm. After that we follow one kernel down to GPU threads and memory, and see why engineers keep rewriting these small functions.
+
+## Terms at a glance
+
+### Operators
+
+These are computations. Each one has kernels behind it.
+
+<div className="kb-glossary" tabIndex={0} role="region" aria-label="Operator glossary">
+
+| Term | What it computes | Where it appears |
+| --- | --- | --- |
+| **GEMM** (General Matrix Multiply) | A matrix times a matrix | Every linear layer: the projections in attention, the MLP, the LM head |
+| **GEMV** (General Matrix-Vector multiply) | A matrix times one vector | A linear layer when the batch is a single token |
+| **RMSNorm** (Root Mean Square Normalization) | Rescales one token’s vector to a standard size, then multiplies by a learned weight | Before attention and before the MLP |
+| **RoPE** (Rotary Position Embedding) | Rotates pairs of numbers in Q and K by an angle that depends on the token’s position | Inside attention, before Q meets K |
+| **Attention** | Scores each new token against the K of earlier tokens, then mixes their V by those scores | Once per layer; it reads the KV cache |
+| **SiLU** and **SwiGLU** | SiLU is x · sigmoid(x). SwiGLU applies SiLU to one half of the MLP’s intermediate values and multiplies by the other half | The middle of the MLP |
+| **MoE** (Mixture of Experts) | A router picks a few expert MLPs for each token, and only those run | Replaces the MLP in MoE models |
+| **Softmax** | Turns the final scores, called logits, into probabilities that add up to 1 | After the LM head |
+| **Top-k** and **top-p sampling** | Keeps the most likely tokens and draws one of them | The last step of each decode iteration |
+
+</div>
+
+The diagram places these operators in one decoder layer. Models differ in detail; this is the common layout. Select an operator to see its formula, its tensor shapes, and its group in SGLang.
+
+<LayerMapViz client:visible lang="en" />
+
+### Names that are not kernels
+
+Some names appear next to kernels but describe something else: a file format, a number format, a language, or a library.
+
+<div className="kb-glossary" tabIndex={0} role="region" aria-label="Glossary of names that are not kernels">
+
+| Term | What it is | How it relates to kernels |
+| --- | --- | --- |
+| **GGUF** | A single-file model format from the llama.cpp project | It decides how weights sit on disk. Kernels do the math after loading |
+| **safetensors** | Hugging Face’s format for storing tensors by name | The same role as GGUF: storage |
+| **FP8**, **INT4**, **BF16** | Number formats. They say how many bits one value takes and how the bits are read | A kernel is written for the formats it reads and writes, so an FP8 GEMM is a different kernel from a BF16 GEMM |
+| **Quantization**, **AWQ**, **GPTQ** | Quantization stores values in fewer bits. AWQ and GPTQ are methods for choosing the low-bit weights | They produce the weights that quantized kernels consume |
+| **CUDA** | NVIDIA’s platform and C++ dialect for GPU programming | A language kernels are written in |
+| **Triton** | A Python-embedded language for writing kernels. It is unrelated to Triton Inference Server | Another language kernels are written in |
+| **cuBLAS**, **CUTLASS**, **FlashInfer** | Kernel libraries. cuBLAS and CUTLASS provide GEMM; FlashInfer provides attention and sampling for LLM serving | Ready-made kernels that an engine can call |
+| **Tensor Cores** | Hardware units in NVIDIA GPUs built for matrix multiplication | What GEMM kernels run on |
+
+</div>
+
+**GGUF is often mistaken for a kind of model or a kind of kernel. It is a file format.** One `.gguf` file holds the weights, the tokenizer, and the metadata needed to load the model. The weights inside are usually quantized, and names like `Q4_K_M` describe how they are packed. Once the weights are loaded, the same kinds of kernels do the math. SGLang detects a `.gguf` model path and loads it with its `gguf` load format. [GGUF specification](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) · [SGLang model loading](https://docs.sglang.io/docs/advanced_features/model_loading)
+
+## GEMM
+
+### What it computes
+
+GEMM stands for General Matrix Multiply. The name comes from BLAS, a long-established interface for linear algebra: GE means a general matrix, and MM means matrix times matrix.
+
+Take a matrix A with M rows and K columns, and a matrix B with K rows and N columns. The output C has M rows and N columns. To fill one cell of C, take one row of A and one column of B, multiply them element by element, and add up the products.
+
+<GemmViz client:visible lang="en" />
+
+In a linear layer, A holds the activations, with one row per token and one column per feature. B is the weight matrix. So every linear layer in the model is a GEMM: the Q/K/V projections, the MLP, and the LM head.
+
+### Why it dominates
+
+The cost follows from the shapes. Filling C takes M × N × K multiply-adds. The example above needs 3 × 2 × 4 = 24. In a real layer, K and N are in the thousands, and a prefill batch can put thousands of tokens in M. Most of the arithmetic in a forward pass happens here. This is why NVIDIA GPUs carry Tensor Cores, hardware units built for matrix multiplication.
+
+The shape also changes the problem. During prefill, M is large and the arithmetic is the bottleneck. When a decode step carries a single token, M is 1. The kernel still has to read the entire weight matrix to produce one output row, so reading weights from memory becomes the bottleneck. This case is GEMV, a matrix times one vector. The same linear layer can therefore need different kernels at different batch sizes. SGLang’s `gemm` group holds both kinds, along with variants for quantized weights such as FP8.
+
+## RMSNorm
+
+RMSNorm stands for Root Mean Square Normalization. It works on one token’s vector at a time. First it measures how large the vector is: square every value, take the mean, take the square root. Then it divides every value by that size. Finally it multiplies each value by a learned weight. The output has the same shape as the input, with its scale under control. A steady scale helps a deep stack of layers stay numerically stable.
+
+<RmsNormViz client:visible lang="en" />
+
+LayerNorm is the older relative. It also subtracts the mean of the vector before scaling. RMSNorm skips that step, which makes it cheaper, and many recent LLMs use it.
+
+Per value, RMSNorm does very little arithmetic compared with a GEMM: one square, a share of one sum, and two multiplies. Its cost is mostly moving data in and out of memory. That difference matters in the sections below.
+
+## How a kernel runs
+
+### Threads, warps, and blocks
+
+A CUDA kernel is a function that many threads run at the same time. Each thread gets an index and uses it to pick its own part of the data. The threads are organized in three levels:
+
+- A **warp** is 32 threads that execute together.
+- A **block** is a group of up to 1,024 threads. Threads in one block can cooperate. A block is also called a CTA.
+- The **grid** is all the blocks of one kernel launch.
+
+The GPU’s compute units are called SMs, short for streaming multiprocessors. Each block runs on one SM, and the GPU spreads the blocks of a grid across its SMs. [CUDA Programming Guide](https://docs.nvidia.com/cuda/cuda-programming-guide/index.html)
+
+### Three kinds of memory
+
+A thread can keep data in three places:
+
+- **Registers** belong to one thread. They are the fastest place to hold values.
+- **Shared memory** belongs to one block. Threads in the block use it to exchange data. It sits on the chip, inside the SM.
+- **Global memory** is the GPU’s main memory, the HBM. Model weights, activations, and the KV cache live there. Every thread can reach it, but it is the slowest of the three.
+
+Much of the work in writing a kernel is deciding which threads handle which data, and how to make as few trips to global memory as possible.
+
+### RMSNorm as a kernel
+
+Here is the same RMSNorm example, now run as a kernel. Each token’s row gets its own block. Each thread in the block loads its part of the row from global memory into registers, then squares what it holds. The threads add their partial sums together, and one reciprocal square root gives r. Each thread then scales its part and writes it back.
+
+<KernelRunViz client:visible lang="en" />
+
+SGLang’s own RMSNorm kernel follows this plan. A fixed group of threads handles one row. Each thread loads 16 or 32 bytes at a time, depending on the GPU generation. The row stays in registers between its two uses, so it is read from global memory only once. When a row spans several warps, the warps combine their sums through shared memory. [rmsnorm.cuh](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/jit/csrc/elementwise/rmsnorm.cuh)
+
+## Why kernels get rewritten
+
+### The floor set by memory
+
+A kernel cannot finish faster than its data can move. Take RMSNorm over 4,096 tokens with 4,096 features each, stored as 16-bit numbers. One tensor is 4,096 × 4,096 × 2 bytes ≈ 33.5 MB. The kernel reads it once and writes a result of the same size, about 67 MB in total. H100 lists a memory bandwidth of 3.35 TB/s, which gives 67 MB ÷ 3.35 TB/s ≈ 20 microseconds. This is an ideal estimate. It assumes full bandwidth in both directions and ignores launch overhead, so real kernels land above it. The estimate still tells an engineer how much there is left to gain. [H100 specifications](https://www.nvidia.com/en-us/data-center/h100/)
+
+A kernel like this is **memory-bound**: its time goes to moving bytes. A large GEMM is **compute-bound**: its time goes to arithmetic. The two call for different optimizations.
+
+### Fusion
+
+Memory-bound kernels have one clear source of waste. Suppose a layer first adds the residual and then applies RMSNorm. As two kernels, the first writes the sum to global memory and the second reads it back. A fused kernel does both steps in one launch and keeps the sum in registers in between.
+
+<FusionViz client:visible lang="en" />
+
+SGLang’s RMSNorm kernel has this fused form, `fused_add_rmsnorm`. It also has variants that write the output directly as FP8 for a quantized layer that follows. Fusion saves a pass over memory and a kernel launch. The arithmetic stays the same.
+
+### One operator, several kernels
+
+There are several ways to write a kernel. They trade effort for control.
+
+| Approach | Benefit | Tradeoff |
+| --- | --- | --- |
+| PyTorch operations | Shortest to write; serves as the correctness reference | Each operation runs as its own kernel, with no control over threads or memory |
+| Triton | Written in Python and compiled the first time it is called | Less control over low-level details than CUDA |
+| CUDA C++ | Full control over threads, memory access, and instructions | The most effort to write and tune, often per GPU generation |
+| Libraries such as cuBLAS, CUTLASS, and FlashInfer | Already tuned by their authors | They cover common operators; a new model’s special operator may not exist yet |
+
+For an operator with several implementations, SGLang keeps them behind one entry point. A plain PyTorch version is required as the reference, and each optimized kernel is tested against it. A new operator can land in PyTorch first and gain faster kernels later, without changing the code that calls it. [sglang.kernels README](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/README.md)
+
+### Shapes
+
+The best layout also depends on the batch. SGLang’s RMSNorm kernel uses one thread layout for decode steps with few tokens and another for long prefills, where several rows can share one block. Both compute the same result, and SGLang picks between them by the number of tokens.
+
+The operators themselves change slowly. New GPUs, new number formats, and new batch shapes each ask for another implementation of the same math, which is why an inference engine keeps adding kernels.
