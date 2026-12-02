@@ -65,7 +65,7 @@ These are computations. Each one has kernels behind it. Each row has a sketch wi
 
 </div>
 
-The diagram places these operators in one decoder layer. Models differ in detail; this is the common layout. Select an operator to see its formula, its tensor shapes, and its group in SGLang.
+The diagram places these operators in one decoder layer. The thick line on the left carries each token’s vector through the layer. Each block reads that vector, computes an update, and adds it back. That last step is the residual add. Models differ in detail; this is the common layout. Select an operator to see its formula, its tensor shapes, and its group in SGLang.
 
 <LayerMapViz client:visible lang="en" />
 

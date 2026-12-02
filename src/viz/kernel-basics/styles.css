@@ -33,31 +33,34 @@
 .kb-cell.is-empty { border-style: dashed; }
 .kb-cell.kb-scalar { min-width: 4.4rem; padding: 0 0.7rem; white-space: pre; }
 
-/* 图 1:一层 decoder */
-.kb-layer { display: grid; gap: 0.7rem; margin: 0.4rem 0 0.9rem; }
-.kb-layer-row { display: grid; grid-template-columns: 7.5rem 1fr; align-items: center; gap: 0.6rem; }
-.kb-layer-name { font-size: 0.8rem; color: var(--muted); }
-.kb-layer-ops { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
-.kb-arrow { color: var(--muted); font-size: 0.85rem; }
-.kb-op {
-  border: 1.5px solid var(--kb-color);
-  background: color-mix(in srgb, var(--kb-color) 10%, var(--surface));
-  color: var(--ink);
-  border-radius: 8px;
-  padding: 0.3rem 0.6rem;
-  font-size: 0.82rem;
-  cursor: pointer;
-  transition: background 0.2s ease, box-shadow 0.2s ease;
+/* 图 1:一层 decoder 的结构图 */
+.kb-arch { display: block; width: 100%; min-width: 660px; }
+.kb-arch text { fill: var(--ink); font: 12.5px system-ui, sans-serif; pointer-events: none; }
+.kb-arch text.kb-arch-muted { fill: var(--muted); font-size: 11.5px; }
+.kb-arch text.kb-arch-plus { font-size: 16px; font-weight: 650; }
+.kb-arch-frame { fill: none; stroke: var(--axis); stroke-dasharray: 5 4; }
+.kb-arch-stream path { fill: none; stroke: var(--ink-2); stroke-width: 3; stroke-linejoin: round; }
+.kb-arch-stream polygon, .kb-arch-stream circle { fill: var(--ink-2); }
+.kb-arch-wire path { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; }
+.kb-arch-wire polygon { fill: var(--muted); }
+.kb-arch-store { fill: color-mix(in srgb, var(--muted) 10%, var(--surface)); stroke: var(--muted); stroke-dasharray: 3 2; }
+.kb-node { cursor: pointer; outline: none; }
+.kb-node rect, .kb-node circle {
+  fill: color-mix(in srgb, var(--kb-color) 12%, var(--surface));
+  stroke: var(--kb-color);
+  stroke-width: 1.5;
+  transition: fill 0.2s ease, stroke-width 0.2s ease;
 }
-.kb-op:hover { background: color-mix(in srgb, var(--kb-color) 20%, var(--surface)); }
-.kb-op[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--kb-color) 28%, var(--surface));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--kb-color) 45%, transparent);
-  font-weight: 650;
+.kb-node:hover rect, .kb-node:hover circle { fill: color-mix(in srgb, var(--kb-color) 22%, var(--surface)); }
+.kb-node[aria-pressed="true"] rect, .kb-node[aria-pressed="true"] circle {
+  fill: color-mix(in srgb, var(--kb-color) 32%, var(--surface));
+  stroke-width: 3;
 }
+.kb-node[aria-pressed="true"] text { font-weight: 650; }
+.kb-node:focus-visible rect, .kb-node:focus-visible circle { stroke: var(--accent); stroke-width: 3; }
 .kb-inspector {
   display: grid;
-  grid-template-columns: 1.3fr 1.2fr 1fr;
+  grid-template-columns: 1fr 1fr auto;
   gap: 0.6rem 1.2rem;
   margin: 0;
   padding: 0.7rem 0.9rem;
@@ -67,6 +70,7 @@
 }
 .kb-inspector dt { font-size: 0.72rem; color: var(--muted); margin-bottom: 0.15rem; }
 .kb-inspector dd { margin: 0; font-size: 0.84rem; color: var(--ink); overflow-wrap: anywhere; }
+.kb-inspector dd.kb-nowrap { white-space: nowrap; }
 
 /* 图 2:GEMM */
 .kb-gemm { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.6rem 1rem; margin: 0.5rem 0; }
@@ -135,8 +139,8 @@
 .kb-glossary table { width: 100%; min-width: 620px; }
 
 @media (max-width: 560px) {
-  .kb-layer-row { grid-template-columns: 1fr; gap: 0.25rem; }
   .kb-inspector { grid-template-columns: 1fr; }
+  .kb-inspector dd.kb-nowrap { white-space: normal; }
   .kb-row { grid-template-columns: 3.4rem 1fr; gap: 0.3rem; }
   .kb-cell { height: 1.8rem; font-size: 0.72rem; }
   .kb-row-cells { gap: 2px; }

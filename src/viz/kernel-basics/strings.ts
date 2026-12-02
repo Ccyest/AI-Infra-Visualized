@@ -33,6 +33,10 @@ export const LAYER = {
   formula: { zh: "计算", en: "Computes" },
   shape: { zh: "形状", en: "Shapes" },
   group: { zh: "SGLang 分组", en: "SGLang group" },
+  frame: { zh: "一层 decoder · 重复 N 次", en: "One decoder layer · repeated N times" },
+  input: { zh: "输入 [T, H]", en: "input [T, H]" },
+  kvCache: { zh: "KV cache", en: "KV cache" },
+  nextToken: { zh: "下一个 token", en: "next token" },
 } as const;
 
 export const LAYER_OPS: LayerOp[][] = [
