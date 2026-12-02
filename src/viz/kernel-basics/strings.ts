@@ -185,8 +185,6 @@ export const FUSION = {
 } as const;
 
 export const GALLERY = {
-  title: { zh: "算子的数学示意", en: "Operator math sketches" },
-  note: { zh: "蓝 = 输入，绿 = 权重，橙 = 输出", en: "Blue = input, green = weight, orange = output" },
   router: { zh: "router", en: "router" },
   kept: { zh: "留下", en: "kept" },
   dropped: { zh: "丢弃", en: "dropped" },

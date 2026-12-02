@@ -28,7 +28,7 @@ references:
     url: "https://triton-lang.org/main/index.html"
 ---
 
-import OperatorGalleryViz from "../../../viz/kernel-basics/OperatorGalleryViz";
+import OperatorCell from "../../../viz/kernel-basics/OperatorCell";
 import LayerMapViz from "../../../viz/kernel-basics/LayerMapViz";
 import GemmViz from "../../../viz/kernel-basics/GemmViz";
 import RmsNormViz from "../../../viz/kernel-basics/RmsNormViz";
@@ -47,27 +47,23 @@ We start with the names, because most of them are simpler than they sound. Then 
 
 ### Operators
 
-These are computations. Each one has kernels behind it.
+These are computations. Each one has kernels behind it. Each row has a sketch with small example numbers. Blue marks the input, green the weight, and orange the output.
 
-<div className="kb-glossary" tabIndex={0} role="region" aria-label="Operator glossary">
+<div className="kb-glossary kb-glossary-wide" tabIndex={0} role="region" aria-label="Operator glossary">
 
-| Term | What it computes | Where it appears |
-| --- | --- | --- |
-| **GEMM** (General Matrix Multiply) | A matrix times a matrix | Every linear layer: the projections in attention, the MLP, the LM head |
-| **GEMV** (General Matrix-Vector multiply) | A matrix times one vector | A linear layer when the batch is a single token |
-| **RMSNorm** (Root Mean Square Normalization) | Rescales one token’s vector to a standard size, then multiplies by a learned weight | Before attention and before the MLP |
-| **RoPE** (Rotary Position Embedding) | Rotates pairs of numbers in Q and K by an angle that depends on the token’s position | Inside attention, before Q meets K |
-| **Attention** | Scores each new token against the K of earlier tokens, then mixes their V by those scores | Once per layer; it reads the KV cache |
-| **SiLU** and **SwiGLU** | SiLU is x · sigmoid(x). SwiGLU applies SiLU to one half of the MLP’s intermediate values and multiplies by the other half | The middle of the MLP |
-| **MoE** (Mixture of Experts) | A router picks a few expert MLPs for each token, and only those run | Replaces the MLP in MoE models |
-| **Softmax** | Turns the final scores, called logits, into probabilities that add up to 1 | After the LM head |
-| **Top-k** and **top-p sampling** | Keeps the most likely tokens and draws one of them | The last step of each decode iteration |
+| Term | What it computes | Where it appears | Sketch |
+| --- | --- | --- | --- |
+| **GEMM** (General Matrix Multiply) | A matrix times a matrix | Every linear layer: the projections in attention, the MLP, the LM head | <OperatorCell id="gemm" lang="en" /> |
+| **GEMV** (General Matrix-Vector multiply) | A matrix times one vector | A linear layer when the batch is a single token | <OperatorCell id="gemv" lang="en" /> |
+| **RMSNorm** (Root Mean Square Normalization) | Rescales one token’s vector to a standard size, then multiplies by a learned weight | Before attention and before the MLP | <OperatorCell id="rmsnorm" lang="en" /> |
+| **RoPE** (Rotary Position Embedding) | Rotates pairs of numbers in Q and K by an angle that depends on the token’s position | Inside attention, before Q meets K | <OperatorCell id="rope" lang="en" /> |
+| **Attention** | Scores each new token against the K of earlier tokens, then mixes their V by those scores | Once per layer; it reads the KV cache | <OperatorCell id="attention" lang="en" /> |
+| **SiLU** and **SwiGLU** | SiLU is x · sigmoid(x). SwiGLU applies SiLU to one half of the MLP’s intermediate values and multiplies by the other half | The middle of the MLP | <OperatorCell id="silu" lang="en" /> |
+| **MoE** (Mixture of Experts) | A router picks a few expert MLPs for each token, and only those run | Replaces the MLP in MoE models | <OperatorCell id="moe" lang="en" /> |
+| **Softmax** | Turns the final scores, called logits, into probabilities that add up to 1 | After the LM head | <OperatorCell id="softmax" lang="en" /> |
+| **Top-k** and **top-p sampling** | Keeps the most likely tokens and draws one of them | The last step of each decode iteration | <OperatorCell id="topk" lang="en" /> |
 
 </div>
-
-The sketches below draw each operator with small example numbers.
-
-<OperatorGalleryViz client:visible lang="en" />
 
 The diagram places these operators in one decoder layer. Models differ in detail; this is the common layout. Select an operator to see its formula, its tensor shapes, and its group in SGLang.
 

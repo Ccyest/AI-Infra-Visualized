@@ -142,11 +142,12 @@
   .kb-row-cells { gap: 2px; }
 }
 
-/* 算子示意图:每个算子一张小卡片 */
-.kb-gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.7rem; margin: 0.4rem 0 0.2rem; }
-.kb-card { display: flex; flex-direction: column; gap: 0.3rem; border: 1px solid var(--grid); border-radius: 10px; padding: 0.55rem 0.6rem 0.6rem; }
-.kb-card-name { font-size: 0.85rem; font-weight: 650; color: var(--ink); }
-.kb-card-formula { font-size: 0.74rem; color: var(--ink-2); text-align: center; overflow-wrap: anywhere; }
+/* 算子示意图:术语表「示意图」一列里的小图 */
+.kb-glossary-wide { width: min(920px, calc(100vw - 2.5rem)); }
+.kb-glossary-wide table { min-width: 780px; }
+.kb-glossary-wide th:last-child, .kb-glossary-wide td:last-child { width: 240px; padding: 0.3rem 0.4rem; }
+.kb-sketch { display: block; width: 228px; }
+.kb-sketch-formula { display: block; font-size: 0.7rem; color: var(--ink-2); text-align: center; overflow-wrap: anywhere; padding-bottom: 0.2rem; }
 .kb-g-svg { display: block; width: 100%; height: auto; }
 .kb-g-svg text { fill: var(--ink-2); font: 11px system-ui, sans-serif; }
 .kb-g-svg text.kb-g-op { font-size: 15px; fill: var(--muted); }
@@ -171,5 +172,3 @@
 .kb-g-route { fill: none; }
 .kb-g-route.is-on { stroke: var(--kb-weight); stroke-width: 2; }
 .kb-g-route.is-off { stroke: var(--axis); stroke-dasharray: 3 2; }
-@media (max-width: 820px) { .kb-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 480px) { .kb-gallery { grid-template-columns: 1fr; } }

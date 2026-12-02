@@ -28,7 +28,7 @@ references:
     url: "https://triton-lang.org/main/index.html"
 ---
 
-import OperatorGalleryViz from "../../../viz/kernel-basics/OperatorGalleryViz";
+import OperatorCell from "../../../viz/kernel-basics/OperatorCell";
 import LayerMapViz from "../../../viz/kernel-basics/LayerMapViz";
 import GemmViz from "../../../viz/kernel-basics/GemmViz";
 import RmsNormViz from "../../../viz/kernel-basics/RmsNormViz";
@@ -47,27 +47,23 @@ SGLang 处理一个请求时，模型是一层一层跑的。每一层是一小�
 
 ### 算子
 
-下面这些都是计算，每一个背后都有 kernel。
+下面这些都是计算，每一个背后都有 kernel。每一行配一张示意图，数字都是小例子。蓝色是输入，绿色是权重，橙色是输出。
 
-<div className="kb-glossary" tabIndex={0} role="region" aria-label="算子术语表">
+<div className="kb-glossary kb-glossary-wide" tabIndex={0} role="region" aria-label="算子术语表">
 
-| 名词 | 算什么 | 出现在哪里 |
-| --- | --- | --- |
-| **GEMM**（General Matrix Multiply） | 矩阵乘矩阵 | 每一个线性层：attention 里的投影、MLP、LM head |
-| **GEMV**（General Matrix-Vector multiply） | 矩阵乘一个向量 | batch 里只有一个 token 时的线性层 |
-| **RMSNorm**（Root Mean Square Normalization） | 把一个 token 的向量缩放到标准大小，再乘一个学出来的权重 | attention 之前、MLP 之前 |
-| **RoPE**（Rotary Position Embedding） | 把 Q 和 K 里的数两两一组旋转，角度由 token 的位置决定 | attention 内部，Q 和 K 相遇之前 |
-| **Attention** | 拿新 token 和之前 token 的 K 打分，再按分数混合它们的 V | 每层一次，要读 KV cache |
-| **SiLU** 与 **SwiGLU** | SiLU 是 x · sigmoid(x)。SwiGLU 对 MLP 中间值的一半做 SiLU，再乘上另一半 | MLP 的中间 |
-| **MoE**（Mixture of Experts） | router 给每个 token 挑几个 expert MLP，只有被挑中的才运行 | 在 MoE 模型里取代 MLP |
-| **Softmax** | 把最后的分数（logits）变成加起来等于 1 的概率 | LM head 之后 |
-| **Top-k** 与 **top-p 采样** | 留下概率最高的一批 token，从中抽一个 | 每次 decode 迭代的最后一步 |
+| 名词 | 算什么 | 出现在哪里 | 示意图 |
+| --- | --- | --- | --- |
+| **GEMM**（General Matrix Multiply） | 矩阵乘矩阵 | 每一个线性层：attention 里的投影、MLP、LM head | <OperatorCell id="gemm" /> |
+| **GEMV**（General Matrix-Vector multiply） | 矩阵乘一个向量 | batch 里只有一个 token 时的线性层 | <OperatorCell id="gemv" /> |
+| **RMSNorm**（Root Mean Square Normalization） | 把一个 token 的向量缩放到标准大小，再乘一个学出来的权重 | attention 之前、MLP 之前 | <OperatorCell id="rmsnorm" /> |
+| **RoPE**（Rotary Position Embedding） | 把 Q 和 K 里的数两两一组旋转，角度由 token 的位置决定 | attention 内部，Q 和 K 相遇之前 | <OperatorCell id="rope" /> |
+| **Attention** | 拿新 token 和之前 token 的 K 打分，再按分数混合它们的 V | 每层一次，要读 KV cache | <OperatorCell id="attention" /> |
+| **SiLU** 与 **SwiGLU** | SiLU 是 x · sigmoid(x)。SwiGLU 对 MLP 中间值的一半做 SiLU，再乘上另一半 | MLP 的中间 | <OperatorCell id="silu" /> |
+| **MoE**（Mixture of Experts） | router 给每个 token 挑几个 expert MLP，只有被挑中的才运行 | 在 MoE 模型里取代 MLP | <OperatorCell id="moe" /> |
+| **Softmax** | 把最后的分数（logits）变成加起来等于 1 的概率 | LM head 之后 | <OperatorCell id="softmax" /> |
+| **Top-k** 与 **top-p 采样** | 留下概率最高的一批 token，从中抽一个 | 每次 decode 迭代的最后一步 | <OperatorCell id="topk" /> |
 
 </div>
-
-下面给每个算子画一张数学示意图，数字都是小例子。
-
-<OperatorGalleryViz client:visible />
 
 下面这张图把这些算子放进一层 decoder。不同模型细节不同，这里画的是常见结构。点一个算子，可以看到它的公式、tensor 形状和在 SGLang 里的分组。
 
