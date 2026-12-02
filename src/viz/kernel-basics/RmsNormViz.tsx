@@ -23,6 +23,12 @@ export default function RmsNormViz({ lang = "zh" }: { lang?: Locale }) {
         <Row name="y" values={Y} visible={t >= 5} active={t === 5} tone="is-write" />
       </div>
       <div className="kb-step-desc">{RMS.steps[t][lang]}</div>
+      <div className="viz-footer">
+        <div className="viz-stats">
+          <span className="viz-stat">RMS(x) <b>{fmt(Math.sqrt(MEAN))}</b></span>
+          <span className="viz-stat">RMS(x · r) <b>{t >= 4 ? fmt(Math.sqrt(MEAN) * R) : "—"}</b></span>
+        </div>
+      </div>
     </VizStage>
   );
 }

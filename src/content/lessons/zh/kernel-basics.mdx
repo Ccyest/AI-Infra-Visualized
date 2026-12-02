@@ -32,6 +32,7 @@ import OperatorCell from "../../../viz/kernel-basics/OperatorCell";
 import LayerMapViz from "../../../viz/kernel-basics/LayerMapViz";
 import GemmViz from "../../../viz/kernel-basics/GemmViz";
 import RmsNormViz from "../../../viz/kernel-basics/RmsNormViz";
+import ScaleDriftViz from "../../../viz/kernel-basics/ScaleDriftViz";
 import KernelRunViz from "../../../viz/kernel-basics/KernelRunViz";
 import FusionViz from "../../../viz/kernel-basics/FusionViz";
 
@@ -110,13 +111,27 @@ GEMM 是 General Matrix Multiply 的缩写。这个名字来自 BLAS，一套沿
 
 ## RMSNorm
 
-RMSNorm 是 Root Mean Square Normalization 的缩写。它一次处理一个 token 的向量。先量一下这个向量有多大：每个数平方，求平均，开根号。再把每个数除以这个大小。最后每个数乘上一个学出来的权重。输出和输入形状相同，但数值的尺度被控制住了。尺度稳定，很深的一摞层才能保持数值稳定。
+### 算什么
+
+RMSNorm 是 Root Mean Square Normalization 的缩写。它一次处理一个 token 的向量。先量一下这个向量有多大：每个数平方，求平均，开根号。这个结果就是 RMS。再把每个数除以 RMS，所以结果的 RMS 永远是 1。最后每个数乘上一个学出来的权重。输出和输入形状相同。
 
 <RmsNormViz client:visible />
 
 LayerNorm 是更早的同类算子。它在缩放之前还会减去向量的均值。RMSNorm 省掉了这一步，所以更便宜，很多近期的 LLM 都用它。
 
 和 GEMM 相比，RMSNorm 在每个数上做的算术很少：一次平方，分摊一次求和，两次乘法。它的开销主要是把数据搬进搬出内存。这个区别在后面几节很重要。
+
+### 为什么需要它
+
+一个模型有几十层，token 的向量要从头到尾穿过每一层。每一层把向量读进来，算出一些东西，再加回去。这个过程里没有任何一步限制数值的大小。线性层的输出随输入等比例变化：输入大一倍，输出也大一倍。所以只要某一层把向量放大了一点，下一层就从更大的向量出发，放大的效果会一层层累乘。
+
+举一个教学用的例子。假设每一层都把向量放大到 1.5 倍。32 层之后，它是原来的 1.5³² ≈ 43 万倍。FP16 是模型数值常用的一种 16 bit 格式，它能表示的最大值是 65,504。超过这个上限，数值就变成 inf（无穷大）。之后的运算会把 inf 变成 NaN，意思是「不是一个数」，从这里往后的输出全部失去意义。反方向同样会出问题。如果每一层都把向量缩小到 0.7 倍，32 层之后只剩原来的大约 0.00001，小到 FP16 已经存不准。拖动滑块可以试试别的倍数。
+
+<ScaleDriftViz client:visible />
+
+RMSNorm 切断了这种累乘。在上面那张 decoder 结构图里，它位于每个块的入口。不管进来的向量是大是小，块拿到的都是 RMS 为 1 的向量。块算出的结果不再取决于前面的层把数值放大或缩小了多少，所以一层的放大不会传给下一层。每个块看到的输入，也正是它的权重在训练时见过的大小。
+
+这就是这里说的「数值稳定」：一层接一层，数值始终留在数值格式能存准的范围里。
 
 ## kernel 怎么跑
 

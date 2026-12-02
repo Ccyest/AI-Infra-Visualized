@@ -204,3 +204,21 @@ export const GALLERY = {
     { id: "topk", name: "Top-k / top-p", formula: { zh: "k = 3，或 p = 0.8：0.40 + 0.25 + 0.15", en: "k = 3, or p = 0.8: 0.40 + 0.25 + 0.15" } },
   ],
 } as const;
+
+export const DRIFT = {
+  title: { zh: "数值大小随层数的变化", en: "Value size across layers" },
+  note: {
+    zh: "教学示例，非实测：假设每层把向量放大同一个倍数 · 纵轴是每个块收到的输入的 RMS，对数刻度，起点为 1",
+    en: "Toy example, not a measurement: every layer scales the vector by the same factor · y-axis: RMS of the input each block receives, log scale, starting at 1",
+  },
+  factor: { zh: "每层放大倍数", en: "Factor per layer" },
+  layer: { zh: "第几层", en: "Layer" },
+  without: { zh: "没有归一化", en: "No normalization" },
+  withNorm: { zh: "每个块前有 RMSNorm", en: "RMSNorm before each block" },
+  max: { zh: "FP16 最大值 65,504", en: "FP16 maximum 65,504" },
+  min: { zh: "FP16 最小正规数 ≈ 0.00006", en: "FP16 smallest normal number ≈ 0.00006" },
+  overflow: { zh: "溢出，变成 inf", en: "overflows to inf" },
+  tiny: { zh: "太小，存不准了", en: "too small to store accurately" },
+  atEnd: { zh: "没有归一化，第 32 层", en: "No normalization, layer 32" },
+  cross: { zh: "越过 FP16 界限的层", en: "Layer that crosses an FP16 limit" },
+} as const;

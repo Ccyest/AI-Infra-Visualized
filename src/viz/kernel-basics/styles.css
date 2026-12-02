@@ -176,3 +176,16 @@
 .kb-g-route { fill: none; }
 .kb-g-route.is-on { stroke: var(--kb-weight); stroke-width: 2; }
 .kb-g-route.is-off { stroke: var(--axis); stroke-dasharray: 3 2; }
+
+/* 图:数值大小随层数的变化 */
+.kb-slider { display: block; max-width: 22rem; margin: 0.2rem 0 0.6rem; font-size: 0.82rem; color: var(--ink-2); }
+.kb-slider > span { display: flex; justify-content: space-between; gap: 0.6rem; }
+.kb-slider output { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+.kb-slider input { display: block; width: 100%; margin: 0.4rem 0 0; accent-color: var(--accent); }
+.kb-chart { display: block; width: 100%; min-width: 520px; }
+.kb-chart text { fill: var(--muted); font: 11.5px system-ui, sans-serif; }
+.kb-chart-grid { stroke: var(--grid); stroke-width: 1; }
+.kb-chart-limit { stroke: var(--series-8); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.kb-chart text.kb-chart-limit-label { fill: var(--series-8); }
+.kb-chart-line { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.kb-chart text.kb-chart-mark { fill: var(--ink); font-weight: 650; font-size: 12px; }
