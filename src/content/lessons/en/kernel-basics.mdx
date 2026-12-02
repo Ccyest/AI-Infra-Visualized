@@ -28,6 +28,7 @@ references:
     url: "https://triton-lang.org/main/index.html"
 ---
 
+import OperatorGalleryViz from "../../../viz/kernel-basics/OperatorGalleryViz";
 import LayerMapViz from "../../../viz/kernel-basics/LayerMapViz";
 import GemmViz from "../../../viz/kernel-basics/GemmViz";
 import RmsNormViz from "../../../viz/kernel-basics/RmsNormViz";
@@ -63,6 +64,10 @@ These are computations. Each one has kernels behind it.
 | **Top-k** and **top-p sampling** | Keeps the most likely tokens and draws one of them | The last step of each decode iteration |
 
 </div>
+
+The sketches below draw each operator with small example numbers.
+
+<OperatorGalleryViz client:visible lang="en" />
 
 The diagram places these operators in one decoder layer. Models differ in detail; this is the common layout. Select an operator to see its formula, its tensor shapes, and its group in SGLang.
 

@@ -28,6 +28,7 @@ references:
     url: "https://triton-lang.org/main/index.html"
 ---
 
+import OperatorGalleryViz from "../../../viz/kernel-basics/OperatorGalleryViz";
 import LayerMapViz from "../../../viz/kernel-basics/LayerMapViz";
 import GemmViz from "../../../viz/kernel-basics/GemmViz";
 import RmsNormViz from "../../../viz/kernel-basics/RmsNormViz";
@@ -63,6 +64,10 @@ SGLang 处理一个请求时，模型是一层一层跑的。每一层是一小�
 | **Top-k** 与 **top-p 采样** | 留下概率最高的一批 token，从中抽一个 | 每次 decode 迭代的最后一步 |
 
 </div>
+
+下面给每个算子画一张数学示意图，数字都是小例子。
+
+<OperatorGalleryViz client:visible />
 
 下面这张图把这些算子放进一层 decoder。不同模型细节不同，这里画的是常见结构。点一个算子，可以看到它的公式、tensor 形状和在 SGLang 里的分组。
 

@@ -183,3 +183,22 @@ export const FUSION = {
   out: { zh: "norm 结果", en: "norm output" },
   inRegisters: { zh: "和留在寄存器里", en: "sum stays in registers" },
 } as const;
+
+export const GALLERY = {
+  title: { zh: "算子的数学示意", en: "Operator math sketches" },
+  note: { zh: "蓝 = 输入，绿 = 权重，橙 = 输出", en: "Blue = input, green = weight, orange = output" },
+  router: { zh: "router", en: "router" },
+  kept: { zh: "留下", en: "kept" },
+  dropped: { zh: "丢弃", en: "dropped" },
+  cards: [
+    { id: "gemm", name: "GEMM", formula: { zh: "C = A · B", en: "C = A · B" } },
+    { id: "gemv", name: "GEMV", formula: { zh: "y = x · W", en: "y = x · W" } },
+    { id: "rmsnorm", name: "RMSNorm", formula: { zh: "y = x / √mean(x²) · w", en: "y = x / √mean(x²) · w" } },
+    { id: "rope", name: "RoPE", formula: { zh: "(x₁, x₂) 旋转 m · θ，m 是位置", en: "rotate (x₁, x₂) by m · θ, m = position" } },
+    { id: "attention", name: "Attention", formula: { zh: "w = softmax(q · Kᵀ / √d)", en: "w = softmax(q · Kᵀ / √d)" } },
+    { id: "silu", name: "SiLU", formula: { zh: "silu(x) = x · sigmoid(x)", en: "silu(x) = x · sigmoid(x)" } },
+    { id: "moe", name: "MoE", formula: { zh: "y = Σ gᵢ · Eᵢ(x)，i ∈ top-k", en: "y = Σ gᵢ · Eᵢ(x), i ∈ top-k" } },
+    { id: "softmax", name: "Softmax", formula: { zh: "pᵢ = exp(zᵢ) / Σ exp(zⱼ)", en: "pᵢ = exp(zᵢ) / Σ exp(zⱼ)" } },
+    { id: "topk", name: "Top-k / top-p", formula: { zh: "k = 3，或 p = 0.8：0.40 + 0.25 + 0.15", en: "k = 3, or p = 0.8: 0.40 + 0.25 + 0.15" } },
+  ],
+} as const;
