@@ -1,6 +1,6 @@
 ---
-title: "SGLang 背后的 GPU kernel：GEMM、RMSNorm、GGUF 是什么，kernel 怎么跑"
-description: "SGLang 每生成一个 token，都要经过一串在 GPU 上运行的小程序，它们叫 kernel。讨论推理速度时总会听到这些名字：GEMM、RMSNorm、SiLU、FP8、GGUF。它们各自算的是什么？其中哪些根本不是 kernel？这篇文章沿着一层 decoder 走一遍，用大白话解释每个名词，再跟着一个 RMSNorm kernel 看到 GPU 的线程和内存，讲清楚这些小函数为什么总在被重写。"
+title: "SGLang 背后的 GPU kernel：大白话讲透 GEMM、RMSNorm、GGUF 和它的运行原理"
+description: "SGLang 每吐出一个字（token），背后都要经过一串在 GPU 上跑的小程序，它们叫 kernel。聊起推理速度，你总能听到 GEMM、RMSNorm、SiLU、FP8、GGUF 这些词——它们到底各干各的啥？哪些其实根本不是 kernel？这篇文章带你沿着一层 decoder 走一遍，用大白话把名词捋清楚，再钻进一个 RMSNorm kernel，看看 GPU 的线程和显存是怎么干活的，顺便讲明白为什么工程师总在重写这些小函数。"
 publishedDate: "2026-12-01"
 order: 12
 concepts: []
@@ -38,162 +38,162 @@ import FusionViz from "../../../viz/kernel-basics/FusionViz";
 
 ## 背景
 
-SGLang 处理一个请求时，模型是一层一层跑的。每一层是一小串数学运算：归一化一个向量，乘一个权重矩阵，做 attention，再把结果加回去。PyTorch 负责描述这些运算，但 GPU 还需要为每个运算准备一段程序。这段程序就是 **kernel**：一个编译给 GPU 的函数。CPU 发起它，成千上万个 GPU 线程同时跑同一个函数，每个线程处理数据的不同部分。
+SGLang 处理请求时，模型是一层一层往下跑的。每一层其实就是一串固定的数学题：把向量做个归一化、乘一下权重矩阵、算一遍 attention，再把结果加回去。PyTorch 负责“点菜”（描述要算什么），但真正让 GPU 动手干活，还得给每一步配一段专门的程序。这段程序就是 **kernel**——编译给 GPU 跑的小函数。CPU 一声令下，成千上万个 GPU 线程同时跑同一段代码，每个人只管自己手头那一小块数据。
 
-先分清两个词。**算子**（operator）是「算什么」的定义，比如 RMSNorm。**kernel** 是这个算子在某一种硬件上的一份实现。一个算子可以有好几个 kernel。SGLang 的 kernel 都放在 [`sglang.kernels.ops`](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/README.md) 下面，按计算内容分组：`gemm`、`layernorm`、`attention`、`activation`、`moe`、`sampling`、`quantization` 等。
+先分清两个容易混的词。**算子**（operator）是“菜谱”，只管定义要算什么，比如 RMSNorm；**kernel** 是“具体怎么炒”，是这个算子在某款硬件上的具体实现。同一道菜谱，可以有好几份不同的 kernel。SGLang 把这些 kernel 都收在 [`sglang.kernels.ops`](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/README.md) 下面，按功能分门别类：`gemm`、`layernorm`、`attention`、`activation`、`moe`、`sampling`、`quantization` 等等。
 
-我们先看名词，因为大多数名词比听上去简单。然后细看两个算子：GEMM 和 RMSNorm。最后跟着一个 kernel 看到 GPU 的线程和内存，了解工程师为什么总在重写这些小函数。
+我们先过一遍常见名词，其实它们大多没听起来那么唬人。接着重点拆解两个最核心的算子：GEMM 和 RMSNorm。最后跟着一个 kernel 钻进 GPU 的线程和显存里，看看工程师为什么总在反复重写这些小函数。
 
-## 先认识这些名词
+## 先把这些名词认个脸熟
 
-### 算子
+### 算子（真正干活的计算）
 
-下面这些都是计算，每一个背后都有 kernel。每一行配一张示意图，数字都是小例子。蓝色是输入，绿色是权重，橙色是输出。
+下面这些都是实打实的数学计算，每一个背后都有 kernel 撑着。每行配了张小示意图，用最简单的数字举例子：蓝色是输入，绿色是权重，橙色是输出。
 
 <div className="kb-glossary kb-glossary-wide" tabIndex={0} role="region" aria-label="算子术语表">
 
-| 名词 | 算什么 | 出现在哪里 | 示意图 |
+| 名词 | 到底在算啥 | 出现在哪 | 示意图 |
 | --- | --- | --- | --- |
-| **GEMM**（General Matrix Multiply） | 矩阵乘矩阵 | 每一个线性层：attention 里的投影、MLP、LM head | <OperatorCell id="gemm" /> |
-| **GEMV**（General Matrix-Vector multiply） | 矩阵乘一个向量 | batch 里只有一个 token 时的线性层 | <OperatorCell id="gemv" /> |
-| **RMSNorm**（Root Mean Square Normalization） | 把一个 token 的向量缩放到标准大小，再乘一个学出来的权重 | attention 之前、MLP 之前 | <OperatorCell id="rmsnorm" /> |
-| **RoPE**（Rotary Position Embedding） | 把 Q 和 K 里的数两两一组旋转，角度由 token 的位置决定 | attention 内部，Q 和 K 相遇之前 | <OperatorCell id="rope" /> |
-| **Attention** | 拿新 token 和之前 token 的 K 打分，再按分数混合它们的 V | 每层一次，要读 KV cache | <OperatorCell id="attention" /> |
-| **SiLU** 与 **SwiGLU** | SiLU 是 x · sigmoid(x)。SwiGLU 对 MLP 中间值的一半做 SiLU，再乘上另一半 | MLP 的中间 | <OperatorCell id="silu" /> |
-| **MoE**（Mixture of Experts） | router 给每个 token 挑几个 expert MLP，只有被挑中的才运行 | 在 MoE 模型里取代 MLP | <OperatorCell id="moe" /> |
-| **Softmax** | 把最后的分数（logits）变成加起来等于 1 的概率 | LM head 之后 | <OperatorCell id="softmax" /> |
-| **Top-k** 与 **top-p 采样** | 留下概率最高的一批 token，从中抽一个 | 每次 decode 迭代的最后一步 | <OperatorCell id="topk" /> |
+| **GEMM**（通用矩阵乘法） | 矩阵乘矩阵 | 所有线性层：attention 投影、MLP、LM head | <OperatorCell id="gemm" /> |
+| **GEMV**（矩阵向量乘法） | 矩阵乘单个向量 | batch 里只有 1 个 token 时的线性层 | <OperatorCell id="gemv" /> |
+| **RMSNorm**（均方根归一化） | 把一个 token 的向量缩放到稳定范围，再乘上训练好的权重 | attention 之前、MLP 之前 | <OperatorCell id="rmsnorm" /> |
+| **RoPE**（旋转位置编码） | 把 Q 和 K 里的数两两配对做旋转，转多少度看 token 排第几 | attention 内部，Q 和 K 碰面之前 | <OperatorCell id="rope" /> |
+| **Attention**（注意力） | 拿新 token 和前面所有 token 的 K 打分，再按分数加权混合它们的 V | 每层一次，需要读 KV cache | <OperatorCell id="attention" /> |
+| **SiLU** 与 **SwiGLU** | SiLU 就是 x · sigmoid(x)；SwiGLU 把 MLP 中间结果劈成两半，一半做 SiLU，再乘上另一半 | MLP 正中间 | <OperatorCell id="silu" /> |
+| **MoE**（混合专家） | 路由器给每个 token 挑几个“专家”MLP，只跑被选中的那几个 | 在 MoE 模型里顶替普通的 MLP | <OperatorCell id="moe" /> |
+| **Softmax** | 把最后算出来的分数（logits）变成加起来正好等于 1 的概率 | 紧跟在 LM head 后面 | <OperatorCell id="softmax" /> |
+| **Top-k** 与 **top-p 采样** | 只留下概率最高的那一小撮 token，再从里面抽一个 | 每轮 decode 的最后一步 | <OperatorCell id="topk" /> |
 
 </div>
 
-下面这张图把这些算子放进一层 decoder。左边那条粗线带着每个 token 的向量穿过这一层。每个块读取这个向量，算出一个更新量，再加回去，最后这一步就是残差相加。不同模型细节不同，这里画的是常见结构。点一个算子，可以看到它的公式、tensor 形状和在 SGLang 里的分组。
+下面这张图把这些算子摆进了一层 decoder 里。左边那条粗线，带着每个 token 的向量从上往下穿过这一层。每个块先读一份向量，算出一个“更新量”，再加回去——最后这一步就叫残差相加。不同模型在细节上会有出入，这里画的是最常见的结构。随手点一个算子，就能看到它的公式、tensor 形状，以及它在 SGLang 里归哪个分组。
 
 <LayerMapViz client:visible />
 
-### 不是 kernel 的名词
+### 这些名词其实不是 kernel
 
-有些名词总和 kernel 一起出现，但说的是别的东西：文件格式、数值格式、语言，或者库。
+有些名词总跟 kernel 扎堆出现，说的却完全是另一回事：文件格式、数值格式、编程语言，或者现成的库。
 
 <div className="kb-glossary" tabIndex={0} role="region" aria-label="非 kernel 名词表">
 
-| 名词 | 是什么 | 和 kernel 的关系 |
+| 名词 | 到底是啥 | 和 kernel 啥关系 |
 | --- | --- | --- |
-| **GGUF** | llama.cpp 项目的单文件模型格式 | 它决定权重在磁盘上怎么存。加载之后，计算还是 kernel 来做 |
-| **safetensors** | Hugging Face 按名字存 tensor 的格式 | 和 GGUF 角色相同：存储 |
-| **FP8**、**INT4**、**BF16** | 数值格式，规定一个数占多少 bit、这些 bit 怎么解读 | kernel 是针对它读写的格式写的，所以 FP8 GEMM 和 BF16 GEMM 是两个不同的 kernel |
-| **量化（Quantization）**、**AWQ**、**GPTQ** | 量化是用更少的 bit 存数值。AWQ 和 GPTQ 是挑选低 bit 权重的方法 | 它们产出的权重交给量化 kernel 使用 |
-| **CUDA** | NVIDIA 的 GPU 编程平台和 C++ 方言 | 写 kernel 的一种语言 |
-| **Triton** | 嵌在 Python 里的 kernel 语言。它和 Triton Inference Server 没有关系 | 写 kernel 的另一种语言 |
-| **cuBLAS**、**CUTLASS**、**FlashInfer** | kernel 库。cuBLAS 和 CUTLASS 提供 GEMM，FlashInfer 为 LLM serving 提供 attention 和采样 | 推理引擎可以直接调用的现成 kernel |
-| **Tensor Cores** | NVIDIA GPU 里专门做矩阵乘法的硬件单元 | GEMM kernel 跑在它上面 |
+| **GGUF** | llama.cpp 项目搞出来的单文件模型格式 | 它只管权重在硬盘上怎么存。加载进来之后，做计算的还是 kernel |
+| **safetensors** | Hugging Face 的格式，按名字存放 tensor | 和 GGUF 干的是同一件事：存储 |
+| **FP8**、**INT4**、**BF16** | 数值格式：规定一个数占几个 bit，这些 bit 又该怎么读 | kernel 是照着它读写的格式写的，所以 FP8 GEMM 和 BF16 GEMM 是两个不同的 kernel |
+| **量化（Quantization）**、**AWQ**、**GPTQ** | 量化就是用更少的 bit 存数值。AWQ 和 GPTQ 是挑选这些低 bit 权重的方法 | 它们产出的权重，就是喂给量化 kernel 用的 |
+| **CUDA** | NVIDIA 的 GPU 编程平台，外加一套 C++ 方言 | 写 kernel 用的一种语言 |
+| **Triton** | 嵌在 Python 里、专门写 kernel 的语言。它和 Triton Inference Server 八竿子打不着 | 写 kernel 用的另一种语言 |
+| **cuBLAS**、**CUTLASS**、**FlashInfer** | kernel 库。cuBLAS 和 CUTLASS 提供 GEMM，FlashInfer 为 LLM serving 提供 attention 和采样 | 推理引擎拿来就能用的现成 kernel |
+| **Tensor Cores** | NVIDIA GPU 里专门为矩阵乘法造的硬件单元 | GEMM kernel 就跑在它上面 |
 
 </div>
 
-**GGUF 常被当成一种模型或者一种 kernel，其实它是一种文件格式。** 一个 `.gguf` 文件里装着权重、tokenizer 和加载模型需要的元数据。里面的权重通常是量化过的，`Q4_K_M` 这样的名字描述的是权重的打包方式。权重加载之后，做计算的还是同样几类 kernel。SGLang 会识别 `.gguf` 模型路径，并用 `gguf` 加载格式读取。[GGUF 规范](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) · [SGLang 模型加载](https://docs.sglang.io/docs/advanced_features/model_loading)
+**GGUF 经常被当成一种模型，或者一种 kernel，其实它只是一种文件格式。** 一个 `.gguf` 文件里打包了权重、tokenizer，还有加载模型要用的元数据。里面的权重一般都量化过，`Q4_K_M` 这类名字说的就是权重是怎么打包的。权重加载进来之后，干活的还是那几类 kernel。SGLang 会认出 `.gguf` 模型路径，然后用 `gguf` 加载格式把它读进来。[GGUF 规范](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md) · [SGLang 模型加载](https://docs.sglang.io/docs/advanced_features/model_loading)
 
 ## GEMM
 
-### 算什么
+### 它到底在算啥
 
-GEMM 是 General Matrix Multiply 的缩写。这个名字来自 BLAS，一套沿用多年的线性代数接口：GE 指一般矩阵，MM 指矩阵乘矩阵。
+GEMM 是 General Matrix Multiply 的缩写。这个名字出自 BLAS，一套用了几十年的线性代数接口：GE 指一般矩阵，MM 指矩阵乘矩阵。
 
-矩阵 A 有 M 行 K 列，矩阵 B 有 K 行 N 列，输出 C 有 M 行 N 列。要填 C 的一个格子，就取 A 的一行和 B 的一列，逐个相乘，再把乘积加起来。
+矩阵 A 有 M 行 K 列，矩阵 B 有 K 行 N 列，算出来的 C 有 M 行 N 列。想填 C 的一个格子，就拿 A 的一行和 B 的一列，一对一对地相乘，再把乘积全加起来。
 
 <GemmViz client:visible />
 
-在线性层里，A 是激活值，每行一个 token，每列一个特征。B 是权重矩阵。所以模型里的每个线性层都是一次 GEMM：Q/K/V 投影、MLP、LM head。
+放到线性层里，A 就是激活值，每行一个 token，每列一个特征；B 就是权重矩阵。所以模型里每一个线性层都是一次 GEMM——Q/K/V 投影、MLP、LM head，全都是。
 
-### 为什么它最重
+### 为什么它最吃算力
 
-开销由形状决定。填满 C 需要 M × N × K 次乘加。上面的例子是 3 × 2 × 4 = 24 次。真实的层里，K 和 N 都是几千，一个 prefill batch 的 M 也可以有几千个 token。一次前向计算里的大部分算术都在这里。这也是 NVIDIA GPU 配有 Tensor Cores 的原因，它是专门做矩阵乘法的硬件单元。
+开销直接由形状决定。填满 C 要做 M × N × K 次乘加，上面的例子是 3 × 2 × 4 = 24 次。真实的层里，K 和 N 都是几千，一个 prefill batch 的 M 也能有几千个 token。一次前向计算里，大部分算术都花在这儿。这也是 NVIDIA GPU 要配 Tensor Cores 的原因，它就是专门为矩阵乘法造的硬件单元。
 
-形状还会改变问题本身。prefill 时 M 很大，瓶颈是算术。decode 一步只带一个 token 时，M 是 1。kernel 仍然要把整个权重矩阵读一遍，才能算出一行输出，所以瓶颈变成了从内存读权重。这种情况就是 GEMV，矩阵乘一个向量。因此同一个线性层在不同 batch 大小下可能需要不同的 kernel。SGLang 的 `gemm` 分组里两类都有，还包括 FP8 等量化权重的版本。
+形状还会把问题本身换掉。prefill 的时候 M 很大，卡脖子的是算术。decode 一步只带一个 token 的时候，M 是 1，可 kernel 还是得把整个权重矩阵读一遍，才算得出那一行输出，于是瓶颈变成了从显存里读权重。这种情况就是 GEMV，矩阵乘一个向量。所以同一个线性层，batch 大小不一样，可能就得换一个 kernel。SGLang 的 `gemm` 分组里两类都有，另外还有给 FP8 这类量化权重准备的版本。
 
 ## RMSNorm
 
-### 算什么
+### 它到底在算啥
 
-RMSNorm 是 Root Mean Square Normalization 的缩写。它一次处理一个 token 的向量。先量一下这个向量有多大：每个数平方，求平均，开根号。这个结果就是 RMS。再把每个数除以 RMS，所以结果的 RMS 永远是 1。最后每个数乘上一个学出来的权重。输出和输入形状相同。
+RMSNorm 是 Root Mean Square Normalization 的缩写。它一次只处理一个 token 的向量。第一步，量一量这个向量有多“大”：每个数平方，求平均，再开根号，得到的这个数就叫 RMS。第二步，把每个数都除以 RMS，这样结果的 RMS 永远是 1。最后，每个数再乘上一个训练好的权重。输出和输入的形状一模一样。
 
 <RmsNormViz client:visible />
 
-LayerNorm 是更早的同类算子。它在缩放之前还会减去向量的均值。RMSNorm 省掉了这一步，所以更便宜，很多近期的 LLM 都用它。
+LayerNorm 是它的老前辈，缩放之前还要先减掉向量的均值。RMSNorm 把这一步省了，所以更便宜，近几年的 LLM 很多都用它。
 
-和 GEMM 相比，RMSNorm 在每个数上做的算术很少：一次平方，分摊一次求和，两次乘法。它的开销主要是把数据搬进搬出内存。这个区别在后面几节很重要。
+跟 GEMM 比，RMSNorm 在每个数上做的算术少得可怜：一次平方，分摊一次求和，再加两次乘法。它的开销主要花在把数据搬进搬出显存上。这个区别先记着，后面几节会用到。
 
-### 为什么需要它
+### 为什么模型离不开它
 
-一个模型有几十层，token 的向量要从头到尾穿过每一层。每一层把向量读进来，算出一些东西，再加回去。这个过程里没有任何一步限制数值的大小。线性层的输出随输入等比例变化：输入大一倍，输出也大一倍。所以只要某一层把向量放大了一点，下一层就从更大的向量出发，放大的效果会一层层累乘。
+一个模型有几十层，token 的向量得从头到尾一层层穿过去。每一层都是把向量读进来，算点东西，再加回去。这一整圈下来，没有哪一步管着数值别变太大。线性层的输出是跟着输入等比例走的：输入大一倍，输出也大一倍。所以只要有一层把向量放大了一点点，下一层就得从这个更大的向量出发，放大的效果一层层累乘上去。
 
-举一个教学用的例子。假设每一层都把向量放大到 1.5 倍。32 层之后，它是原来的 1.5³² ≈ 43 万倍。FP16 是模型数值常用的一种 16 bit 格式，它能表示的最大值是 65,504。超过这个上限，数值就变成 inf（无穷大）。之后的运算会把 inf 变成 NaN，意思是「不是一个数」，从这里往后的输出全部失去意义。反方向同样会出问题。如果每一层都把向量缩小到 0.7 倍，32 层之后只剩原来的大约 0.00001，小到 FP16 已经存不准。拖动滑块可以试试别的倍数。
+举个纯粹为了讲道理的例子。假设每一层都把向量放大到 1.5 倍，32 层之后就是原来的 1.5³² ≈ 43 万倍。FP16 是模型数值常用的一种 16 bit 格式，它能存的最大值是 65,504。一旦超过这个上限，数值就变成 inf（无穷大）。再往后算，inf 会变成 NaN，意思是“这不是个数”，从这儿开始后面的输出就全废了。往反方向走也一样出事：如果每一层都把向量缩到 0.7 倍，32 层之后只剩原来的大约 0.00001，小到 FP16 已经存不准了。拖一拖滑块，可以换别的倍数试试。
 
 <ScaleDriftViz client:visible />
 
-RMSNorm 切断了这种累乘。在上面那张 decoder 结构图里，它位于每个块的入口。不管进来的向量是大是小，块拿到的都是 RMS 为 1 的向量。块算出的结果不再取决于前面的层把数值放大或缩小了多少，所以一层的放大不会传给下一层。每个块看到的输入，也正是它的权重在训练时见过的大小。
+RMSNorm 把这种累乘掐断了。在上面那张 decoder 结构图里，它就守在每个块的入口。不管进来的向量是大是小，块拿到手的都是 RMS 为 1 的向量。这样一来，块算出的结果就不再取决于前面的层把数值放大或缩小了多少，一层的放大也就传不到下一层。而且每个块看到的输入，正好是它的权重在训练时见惯了的大小。
 
-这就是这里说的「数值稳定」：一层接一层，数值始终留在数值格式能存准的范围里。
+这就是这里说的“数值稳定”：一层接一层算下去，数值始终待在数值格式存得准的范围里。
 
-## kernel 怎么跑
+## kernel 到底是怎么跑的
 
 ### 线程、warp 和 block
 
-CUDA kernel 是一个被很多线程同时执行的函数。每个线程拿到一个编号，用它找到自己负责的那部分数据。线程分三级组织：
+CUDA kernel 就是一个被很多线程同时执行的函数。每个线程领到一个编号，凭这个编号找到归自己管的那块数据。线程分三级来组织：
 
 - **warp** 是一起执行的 32 个线程。
-- **block** 是一组线程，最多 1,024 个。同一个 block 里的线程可以协作。block 也叫 CTA。
-- **grid** 是一次 kernel 启动的全部 block。
+- **block** 是一组线程，最多 1,024 个。同一个 block 里的线程可以互相配合。block 还有个名字叫 CTA。
+- **grid** 是一次 kernel 启动拉起来的全部 block。
 
-GPU 的计算单元叫 SM（streaming multiprocessor）。每个 block 跑在一个 SM 上，GPU 把一个 grid 的 block 分散到各个 SM。[CUDA Programming Guide](https://docs.nvidia.com/cuda/cuda-programming-guide/index.html)
+GPU 的计算单元叫 SM（streaming multiprocessor）。每个 block 跑在一个 SM 上，GPU 会把一个 grid 里的 block 分摊到各个 SM 上去。[CUDA Programming Guide](https://docs.nvidia.com/cuda/cuda-programming-guide/index.html)
 
-### 三种内存
+### 三种放数据的地方
 
-线程可以把数据放在三个地方：
+线程手里的数据，可以放在三个地方：
 
-- **寄存器**（register）属于单个线程，是存数值最快的地方。
-- **shared memory** 属于一个 block，block 里的线程用它交换数据。它在芯片上，位于 SM 内部。
-- **global memory** 是 GPU 的主内存，也就是 HBM。模型权重、激活值和 KV cache 都在这里。所有线程都能访问它，但它是三者中最慢的。
+- **寄存器**（register）是每个线程自己独享的，存取数值最快。
+- **shared memory** 归一个 block 所有，block 里的线程靠它互相传数据。它就在芯片上，在 SM 里面。
+- **global memory** 是 GPU 的主存，也就是 HBM（显存）。模型权重、激活值、KV cache 全在这儿。所有线程都够得着它，但它是三者里最慢的。
 
-写 kernel 的大部分功夫，是决定哪些线程处理哪些数据，以及怎样尽量少访问 global memory。
+写 kernel 的功夫，大半都花在两件事上：哪些线程管哪些数据，以及怎么尽量少跑 global memory。
 
 ### 把 RMSNorm 写成 kernel
 
-还是上面那个 RMSNorm 例子，现在把它当成 kernel 来跑。每个 token 的那一行分到一个 block。block 里的每个线程把自己那一段从 global memory 读进寄存器，然后对手里的数求平方。线程之间把各自的部分和加起来，再做一次平方根倒数得到 r。之后每个线程缩放自己那一段，并写回去。
+还是前面那个 RMSNorm 的例子，这回把它当成 kernel 来跑。每个 token 的那一行分到一个 block。block 里的每个线程先把自己那一段从 global memory 读进寄存器，再把手里的数平方。接着线程们把各自的部分和凑到一起，做一次平方根倒数，得到 r。最后每个线程把自己那一段缩放好，写回去。
 
 <KernelRunViz client:visible />
 
-SGLang 自己的 RMSNorm kernel 就是这个思路。一行数据由固定的一组线程处理。每个线程一次读 16 或 32 字节，取决于 GPU 的代际。这一行在两次使用之间一直留在寄存器里，所以只需要从 global memory 读一次。一行跨多个 warp 时，这些 warp 通过 shared memory 汇总各自的和。[rmsnorm.cuh](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/jit/csrc/elementwise/rmsnorm.cuh)
+SGLang 自己的 RMSNorm kernel 走的就是这个路子。一行数据交给固定的一组线程处理。每个线程一次读 16 或 32 字节，具体看 GPU 是哪一代。这一行在两次使用之间一直留在寄存器里，所以只用从 global memory 读一次。要是一行跨了好几个 warp，这些 warp 就通过 shared memory 把各自的和汇总起来。[rmsnorm.cuh](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/jit/csrc/elementwise/rmsnorm.cuh)
 
 ## 为什么 kernel 总在被重写
 
-### 内存决定的下限
+### 显存带宽划下的底线
 
-kernel 不可能比数据搬运更快。假设对 4,096 个 token 做 RMSNorm，每个 token 有 4,096 个特征，用 16 bit 存储。一个 tensor 是 4,096 × 4,096 × 2 字节 ≈ 33.5 MB。kernel 把它读一遍，再写出同样大小的结果，总共约 67 MB。H100 标称的内存带宽是 3.35 TB/s，于是 67 MB ÷ 3.35 TB/s ≈ 20 微秒。这是理想估算。它假设读写两个方向都跑满带宽，也没算启动开销，所以真实 kernel 会比它慢。但这个估算能告诉工程师还剩多少优化空间。[H100 规格](https://www.nvidia.com/en-us/data-center/h100/)
+kernel 再快，也快不过数据搬运的速度。假设要对 4,096 个 token 做 RMSNorm，每个 token 有 4,096 个特征，按 16 bit 存。一个 tensor 就是 4,096 × 4,096 × 2 字节 ≈ 33.5 MB。kernel 要把它读一遍，再写出一份同样大的结果，加起来大约 67 MB。H100 标称的显存带宽是 3.35 TB/s，所以 67 MB ÷ 3.35 TB/s ≈ 20 微秒。这是个理想值：它假设读和写两个方向都跑满带宽，也没算启动开销，所以真实的 kernel 只会比它慢。不过有了这个数，工程师就知道还剩多少优化空间。[H100 规格](https://www.nvidia.com/en-us/data-center/h100/)
 
-这样的 kernel 叫 **memory-bound**：时间花在搬字节上。大的 GEMM 是 **compute-bound**：时间花在算术上。两者需要的优化方法不同。
+这样的 kernel 叫 **memory-bound**：时间都花在搬字节上。大的 GEMM 则是 **compute-bound**：时间都花在算术上。这两类 kernel，优化的路数不一样。
 
 ### Fusion
 
-memory-bound 的 kernel 有一处明显的浪费。假设一层先加残差，再做 RMSNorm。写成两个 kernel 时，第一个把和写进 global memory，第二个再把它读回来。融合后的 kernel 一次启动做完两步，中间的和一直留在寄存器里。
+memory-bound 的 kernel 有一处很明显的浪费。假设某一层先加残差，再做 RMSNorm。拆成两个 kernel 的话，第一个把和写进 global memory，第二个转头又把它读回来。融合之后的 kernel 一次启动就把两步都做完，中间那个和一直留在寄存器里。
 
 <FusionViz client:visible />
 
-SGLang 的 RMSNorm kernel 有这种融合形式，叫 `fused_add_rmsnorm`。它还有另一些版本，可以直接把输出写成 FP8，供后面的量化层使用。Fusion 省掉的是一次内存读写和一次 kernel 启动，算术本身没有变。
+SGLang 的 RMSNorm kernel 就有这种融合版本，叫 `fused_add_rmsnorm`。它还有几个版本可以直接把输出写成 FP8，给后面的量化层用。Fusion 省下的是一趟显存读写和一次 kernel 启动，算术本身一点没变。
 
-### 一个算子，多个 kernel
+### 一个算子，好几个 kernel
 
-写 kernel 有几种方式，区别在于投入多少精力、换来多少控制力。
+写 kernel 有好几种办法，区别就在于花多少力气、换来多少控制权。
 
-| 方式 | 好处 | 代价 |
+| 写法 | 好处 | 代价 |
 | --- | --- | --- |
-| PyTorch 运算 | 写起来最短，可以作为正确性的参照 | 每个运算各跑一个 kernel，控制不了线程和内存 |
-| Triton | 用 Python 写，第一次调用时编译 | 对底层细节的控制不如 CUDA |
-| CUDA C++ | 线程、内存访问、指令都能完全控制 | 编写和调优最费力，常常要按 GPU 代际分别做 |
-| cuBLAS、CUTLASS、FlashInfer 等库 | 作者已经调优好 | 只覆盖常见算子，新模型的特殊算子可能还没有 |
+| PyTorch 运算 | 写起来最省事，还能当正确性的标准答案 | 每个运算各跑一个 kernel，线程和显存都管不了 |
+| Triton | 用 Python 写，第一次调用时才编译 | 对底层细节的控制比不上 CUDA |
+| CUDA C++ | 线程、访存、指令，全都自己说了算 | 写起来、调起来最费劲，还经常要每一代 GPU 单独做一遍 |
+| cuBLAS、CUTLASS、FlashInfer 这类库 | 作者已经替你调好了 | 只覆盖常见算子，新模型里的特殊算子可能还没人写 |
 
-一个算子有多份实现时，SGLang 把它们放在同一个入口后面。其中必须有一份纯 PyTorch 版本作为参照，每个优化过的 kernel 都要和它对比测试。新算子可以先用 PyTorch 落地，之后再补更快的 kernel，调用它的代码不用改。[sglang.kernels README](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/README.md)
+一个算子有好几份实现的时候，SGLang 把它们统一收在同一个入口后面。其中必须有一份纯 PyTorch 版本当参照，每个优化过的 kernel 都要拿来和它对一遍结果。这样新算子可以先用 PyTorch 落地，以后再慢慢补上更快的 kernel，调用它的代码一行都不用动。[sglang.kernels README](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/README.md)
 
 ### 形状
 
-最合适的线程布局还取决于 batch。SGLang 的 RMSNorm kernel 对 token 很少的 decode 步用一种线程布局，对很长的 prefill 用另一种，后者可以让几行数据共用一个 block。两种布局算出的结果相同，SGLang 按 token 数量在两者之间选择。
+哪种线程布局最合适，还得看 batch。SGLang 的 RMSNorm kernel 给 token 很少的 decode 步准备了一种线程布局，给很长的 prefill 准备了另一种，后者可以让几行数据挤在同一个 block 里。两种布局算出来的结果一样，SGLang 按 token 数量来挑。
 
-算子本身变化很慢。新的 GPU、新的数值格式、新的 batch 形状，都会要求把同一个数学运算再实现一遍，所以推理引擎里的 kernel 越来越多。
+算子本身变得很慢。可每来一代新 GPU、一种新数值格式、一种新的 batch 形状，同一个数学运算就得再实现一遍，所以推理引擎里的 kernel 才会越攒越多。
