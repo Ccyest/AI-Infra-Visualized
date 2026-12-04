@@ -1,0 +1,207 @@
+/* MiniMax-M4 课程专用样式
+   (播放控件/图例/卡片等通用样式见 src/styles/global.css)
+   配色约定:Main Branch / 选中 / M4 = series-1,Index Branch = series-2,
+   MoE = series-3,SSD / I/O = series-4,视觉 = series-7,对照组 = muted */
+
+.m4-viz {
+  --m4-main: var(--series-1);
+  --m4-index: var(--series-2);
+  --m4-moe: var(--series-3);
+  --m4-io: var(--series-4);
+  --m4-vision: var(--series-7);
+}
+
+/* 走查图在窄屏上横向滚动,不把 SVG 压扁 */
+.m4-scroll { overflow-x: auto; }
+.m4-scroll > svg { display: block; width: 100%; min-width: 640px; height: auto; }
+.m4-chart > svg { display: block; width: 100%; height: auto; overflow: visible; }
+
+.m4-viz svg text { font-family: inherit; fill: var(--ink); font-size: 11.5px; }
+.m4-viz svg text.m4-muted { fill: var(--muted); font-size: 10.5px; font-weight: 400; }
+.m4-viz svg text.m4-strong { font-weight: 650; }
+.m4-viz svg text.m4-num { font-variant-numeric: tabular-nums; }
+.m4-viz svg text.m4-lane { fill: var(--ink-2); font-size: 11px; font-weight: 650; }
+
+/* 步骤说明:与 kb-step-desc 同款 */
+.m4-step-desc {
+  margin-top: 0.9rem;
+  font-size: 0.9rem;
+  color: var(--ink);
+  border-left: 3px solid var(--accent);
+  padding: 0.25rem 0 0.25rem 0.7rem;
+  min-height: 3.2em;
+  overflow-wrap: anywhere;
+}
+
+/* 分段切换:复用 viz-btn,按下态用 accent */
+.m4-seg { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+.m4-seg-label { color: var(--muted); font-size: 0.82rem; margin-right: 0.2rem; }
+.m4-seg .viz-btn[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.m4-controls { display: flex; flex-wrap: wrap; gap: 0.5rem 1.4rem; margin-bottom: 0.7rem; }
+
+.m4-readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.6rem;
+  margin-top: 0.6rem;
+  font-size: 0.88rem;
+  color: var(--ink-2);
+}
+.m4-readout b { color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* SVG 方块:颜色经 --m4-c 传入 */
+.m4-box rect {
+  fill: color-mix(in srgb, var(--m4-c, var(--muted)) 14%, var(--surface));
+  stroke: var(--m4-c, var(--muted));
+  stroke-width: 1.4;
+  transition: fill 0.25s ease, stroke-width 0.25s ease;
+}
+.m4-box.is-on rect { fill: color-mix(in srgb, var(--m4-c, var(--muted)) 36%, var(--surface)); stroke-width: 2.6; }
+.m4-box.is-dashed rect { stroke-dasharray: 4 3; }
+.m4-box, .m4-fade { transition: opacity 0.3s ease; }
+.m4-box.is-dim, .m4-fade.is-dim { opacity: 0.28; }
+.m4-box.is-hidden, .m4-fade.is-hidden { opacity: 0; }
+
+.m4-wire line, .m4-wire path { fill: none; stroke: var(--muted); stroke-width: 1.4; }
+.m4-wire polygon { fill: var(--muted); }
+.m4-wire.is-index line, .m4-wire.is-index path { stroke: var(--m4-index); }
+.m4-wire.is-index polygon { fill: var(--m4-index); }
+
+.m4-axes line { stroke: var(--grid); }
+.m4-axes line.m4-ref { stroke: var(--axis); stroke-dasharray: 4 3; }
+.m4-axes text { fill: var(--muted); font-size: 11px; }
+.m4-guide { stroke: var(--grid); stroke-dasharray: 3 3; }
+
+/* ---------------- ArchViz ---------------- */
+
+.m4-stats { display: flex; flex-wrap: wrap; gap: 0.4rem 1.6rem; margin-bottom: 0.8rem; }
+.m4-stat { font-size: 0.82rem; color: var(--muted); }
+.m4-stat b { display: block; font-size: 1.2rem; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.m4-arch { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.5rem; }
+.m4-arch-col { display: flex; flex-direction: column; justify-content: center; gap: 0.5rem; }
+.m4-arch-arrow { align-self: center; color: var(--muted); font-size: 1.1rem; }
+.m4-arch-stack {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1.5px dashed var(--axis);
+  border-radius: var(--radius-sm);
+  padding: 1.5rem 0.6rem 0.6rem;
+  position: relative;
+}
+.m4-arch-stack-label { position: absolute; top: 0.3rem; left: 0.7rem; font-size: 0.78rem; color: var(--muted); }
+
+.m4-node {
+  font: inherit;
+  font-size: 0.88rem;
+  color: var(--ink);
+  cursor: pointer;
+  padding: 0.55rem 0.8rem;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--m4-c);
+  background: color-mix(in srgb, var(--m4-c) 12%, var(--surface));
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+}
+.m4-node:hover { background: color-mix(in srgb, var(--m4-c) 22%, var(--surface)); }
+.m4-node[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--m4-c) 32%, var(--surface));
+  box-shadow: 0 0 0 1.5px var(--m4-c);
+  font-weight: 650;
+}
+.m4-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------------- BlockSelectViz ---------------- */
+
+.m4-blk { fill: transparent; stroke: var(--grid); stroke-width: 0.8; }
+.m4-blk.is-sel { fill: color-mix(in srgb, var(--m4-main) 26%, var(--surface)); stroke: var(--m4-main); stroke-width: 1.2; }
+.m4-dot { fill: var(--surface); stroke: var(--series-8); stroke-width: 1.6; }
+.m4-dot.is-hit { fill: var(--m4-main); stroke: var(--m4-main); }
+
+/* ---------------- SharedKvViz ---------------- */
+
+.m4-seg-bar rect { stroke: var(--surface); stroke-width: 1.5; }
+.m4-bar-rot { fill: color-mix(in srgb, var(--m4-index) 55%, var(--surface)); }
+.m4-bar-plain { fill: color-mix(in srgb, var(--m4-main) 45%, var(--surface)); }
+.m4-bar-none { fill: transparent; stroke: var(--axis) !important; stroke-dasharray: 4 3; }
+.m4-bar-warn { fill: color-mix(in srgb, var(--series-8) 30%, var(--surface)); stroke: var(--series-8) !important; }
+.m4-viz svg text.m4-warn { fill: var(--series-8); font-size: 11px; }
+.m4-viz svg text.m4-good { fill: var(--series-3); font-size: 11px; font-weight: 650; }
+
+/* ---------------- IndexerViz ---------------- */
+
+.m4-key { fill: color-mix(in srgb, var(--m4-index) 22%, var(--surface)); stroke: var(--m4-index); stroke-width: 0.6; }
+.m4-win { fill: var(--axis); transition: fill 0.25s ease; }
+.m4-win.is-max { fill: var(--m4-index); }
+.m4-pick { fill: transparent; stroke: var(--axis); stroke-dasharray: 3 3; }
+.m4-pick.is-top { fill: color-mix(in srgb, var(--m4-index) 32%, var(--surface)); stroke: var(--m4-index); stroke-dasharray: none; stroke-width: 1.6; }
+.m4-pick.is-always { fill: color-mix(in srgb, var(--m4-io) 32%, var(--surface)); stroke: var(--m4-io); stroke-dasharray: none; stroke-width: 1.6; }
+
+/* ---------------- KernelBenchViz / ResultsViz ---------------- */
+
+.m4-bar-label { font-size: 10px !important; font-variant-numeric: tabular-nums; }
+.m4-bar-label.is-hero { fill: var(--m4-main) !important; font-weight: 650; }
+.m4-row-name { font-size: 12px !important; }
+.m4-row-name.is-hero { font-weight: 650; }
+
+/* ---------------- PrecisionMapViz ---------------- */
+
+.m4-prec { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0.6rem; }
+.m4-prec-group { border: 1px solid var(--grid); border-radius: var(--radius-sm); padding: 0.6rem 0.7rem; }
+.m4-prec-group h4 { margin: 0 0 0.5rem; font-size: 0.82rem; color: var(--ink-2); font-weight: 650; }
+.m4-prec-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  font-size: 0.84rem;
+  padding: 0.28rem 0;
+  transition: opacity 0.25s ease;
+}
+.m4-prec-item.is-dim { opacity: 0.25; }
+.m4-chip {
+  flex: none;
+  font-size: 0.76rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  border: 1.2px solid var(--m4-c);
+  background: color-mix(in srgb, var(--m4-c) 16%, var(--surface));
+}
+
+/* ---------------- FlashKvViz ---------------- */
+
+.m4-slot { fill: transparent; stroke: var(--axis); stroke-width: 1.2; transition: fill 0.3s ease, stroke 0.3s ease; }
+.m4-slot.is-hit { fill: color-mix(in srgb, var(--m4-main) 40%, var(--surface)); stroke: var(--m4-main); }
+.m4-slot.is-reserved { stroke: var(--m4-io); stroke-dasharray: 3 2; }
+.m4-slot.is-filled { fill: color-mix(in srgb, var(--m4-io) 50%, var(--surface)); stroke: var(--m4-io); }
+
+/* ---------------- AfdViz ---------------- */
+
+.m4-rank { fill: color-mix(in srgb, var(--m4-main) 30%, var(--surface)); stroke: var(--m4-main); stroke-width: 1; }
+.m4-rank.is-ffn { fill: color-mix(in srgb, var(--m4-moe) 30%, var(--surface)); stroke: var(--m4-moe); }
+.m4-meter-track { fill: var(--grid); }
+.m4-meter-fill { fill: var(--m4-moe); transition: width 0.35s ease; }
+
+/* ---------------- PowerWallViz ---------------- */
+
+.m4-freq { fill: none; stroke: var(--series-8); stroke-width: 2; stroke-linejoin: round; transition: all 0.3s ease; }
+
+/* ---------------- TrainStagesViz ---------------- */
+
+.m4-gantt-head rect { fill: var(--page-2); stroke: var(--grid); }
+.m4-gantt-bar { fill: color-mix(in srgb, var(--m4-c) 40%, var(--surface)); stroke: var(--m4-c); stroke-width: 1.2; }
+
+/* ---------------- ScaleOutInViz ---------------- */
+
+.m4-expert { fill: var(--surface); stroke: var(--axis); stroke-width: 1.4; transition: fill 0.3s ease, stroke 0.3s ease; }
+.m4-expert.is-on { fill: color-mix(in srgb, var(--m4-moe) 45%, var(--surface)); stroke: var(--m4-moe); }
+.m4-link { stroke: var(--axis); stroke-width: 1; transition: opacity 0.3s ease; }
+.m4-link.is-in { stroke: var(--m4-main); }

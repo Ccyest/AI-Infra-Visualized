@@ -1,0 +1,203 @@
+---
+title: "MiniMax-M4：technical report 导读，从 MSA2 到推理栈"
+description: "MiniMax-M4 是一个 2.74T 参数的多模态 MoE 模型，上下文 1M token。它的 technical report 围绕一个问题展开：加速器的显存和算力有限时，模型怎么继续做大。这篇课程把 report 过一遍，讲 MSA2 稀疏注意力、放在 SSD 上的 MFlashKV 缓存、推理栈，以及模型背后的训练和 RL 流程。"
+publishedDate: "2026-12-04"
+order: 13
+concepts: []
+references:
+  - label: "MiniMax-M4 Technical Report"
+    url: "https://github.com/MiniMax-AI/MiniMax-M4/blob/main/docs/MiniMax_M4_Technical_Report.pdf"
+  - label: "MiniMax-AI/MiniMax-M4 仓库"
+    url: "https://github.com/MiniMax-AI/MiniMax-M4"
+  - label: "SGLang Cookbook：MiniMax-M3.1"
+    url: "https://docs.sglang.io/cookbook/autoregressive/MiniMax/MiniMax-M3.1"
+  - label: "SGLang HiSparse guide"
+    url: "https://docs.sglang.io/docs/advanced_features/hisparse_guide"
+---
+
+import ArchViz from "../../../viz/minimax-m4/ArchViz";
+import BlockSelectViz from "../../../viz/minimax-m4/BlockSelectViz";
+import SharedKvViz from "../../../viz/minimax-m4/SharedKvViz";
+import IndexerViz from "../../../viz/minimax-m4/IndexerViz";
+import LookaheadViz from "../../../viz/minimax-m4/LookaheadViz";
+import KernelBenchViz from "../../../viz/minimax-m4/KernelBenchViz";
+import PrecisionMapViz from "../../../viz/minimax-m4/PrecisionMapViz";
+import FlashKvViz from "../../../viz/minimax-m4/FlashKvViz";
+import AfdViz from "../../../viz/minimax-m4/AfdViz";
+import PowerWallViz from "../../../viz/minimax-m4/PowerWallViz";
+import MegaEngineViz from "../../../viz/minimax-m4/MegaEngineViz";
+import TrainStagesViz from "../../../viz/minimax-m4/TrainStagesViz";
+import ScaleOutInViz from "../../../viz/minimax-m4/ScaleOutInViz";
+import ResultsViz from "../../../viz/minimax-m4/ResultsViz";
+
+本文改编自 [MiniMax-M4 technical report](https://github.com/MiniMax-AI/MiniMax-M4/blob/main/docs/MiniMax_M4_Technical_Report.pdf)。所有数字都来自 report。
+
+## 背景
+
+M4 是一个 MoE 模型，总参数 2.74T，每个 token 激活其中的 66B。它能读文本、图片和视频，上下文窗口是 1M token。
+
+report 从一个硬件限制讲起。HBM 是加速器上的显存，很多加速器的 HBM 不大。模型权重占掉一部分，剩下的留给正在跑的请求放 KV cache。agent 场景里，一个请求会越跑越长，它的 KV cache 也越来越大。能同时放下的请求变少，吞吐就掉下来。模型越大问题越重，因为权重留下的空间更少。
+
+MiniMax 还想在多种加速器上训练和部署。report 拿华为 Ascend 950DT 和 NVIDIA GB300 做了对比。950DT 的 HBM 容量是 144 GB，GB300 是 288 GB，只有一半。HBM 带宽也只有一半。FP4 峰值算力是 GB300 的 0.13×。
+
+所以这个模型是和跑它的系统一起设计的。下图是模型的全貌。
+
+<ArchViz client:visible />
+
+## MSA2
+
+M4 的每个 attention 层都用 MiniMax Sparse Attention 2（MSA2）。稀疏注意力每一步只读上下文的一部分。一个小的 indexer 先给上下文打分，attention 只在选中的部分上算。这个思路在 [SGLang 里的 HiSparse](https://yichizhang.dev/AI-Infra-Visualized/lessons/hisparse/) 里讲得更细。
+
+MSA2 沿用了 MSA 的两个分支。MSA 是 MiniMax 上一代的稀疏注意力。Index Branch 按 block 给上下文打分，选出少量 block。Main Branch 在这些 block 里的 token 上做精确的 softmax attention。MSA2 改了四件事。
+
+### 更小的 block
+
+MSA 选 16 个 block，每个 128 token。MSA2 选 128 个 block，每个 16 token。两者每个 query 都读 2,048 个 token。MSA2 的选择粒度细了 8 倍，相关 token 分散在上下文各处时也能跟上。
+
+一个 token 一个 block 会更细。report 保留 16 有两个原因。按单个 token 做 top-k，候选数量会多很多。另外，连续的 16-token block 正好对得上 HBM 和 SSD 搬数据的单位。
+
+<BlockSelectViz client:visible />
+
+### Shared KV
+
+Main Branch 里，128 个 query head 共用 1 个 KV head。每个 token 每层只缓存一个 256 维的向量。这个向量既当 key 也当 value。每个 token 的 KV cache 比 MSA 小 4 倍。
+
+MSA 用大 block 是为了让 attention kernel 有足够的矩阵计算量。MSA2 里 128 个 query head 读同一份 KV 数据，kernel 的计算量改由 head 这一维提供。小 block 因此才用得起。
+
+256 维里有 64 维加了 RoPE。key 用全部 256 维。value 只用剩下的 192 维，这部分不带旋转。如果 value 复用带旋转的那部分，attention 的输出就会带上绝对位置。DeepSeek-V4 的做法是在输出上再做一次反向旋转，把它消掉。这两次旋转只有在精确运算下才能完全抵消。中间的数据按 BF16 或 FP8 存储时，会留下舍入误差。MSA2 不需要反向旋转。
+
+<SharedKvViz client:visible />
+
+### Compressed multi-head indexer
+
+Index Branch 有自己的一套小 key，维度是 128。每 4 个相邻的 index key 合成 1 个，所以一个 16-token block 只留 4 个压缩 key。index cache 和打分的计算量都小了 4 倍。Main Branch 读的仍然是没压缩的 key 和 value。
+
+16 个 index head 给每个压缩 key 打分。block 的打分取它所有 head 和窗口里的最大值。打分最高的 128 个 block 被选中，128 个 query head 共用这一份选择。
+
+训练时，Index Branch 和主干是断开的。一个 KL loss 让每个 index head 去对齐它对应的 8 个 query head 的平均 attention 分布。
+
+<IndexerViz client:visible />
+
+### Indexer lookahead
+
+有两个分支，一层就得先选好 block，才能算 attention。选 block 这一步落在每一层的关键路径上。如果选中的 KV 放在主机内存或 SSD 上，取数据这一步也在关键路径上。
+
+MSA2 把选 block 提前了两层。第 n 层要读的 block，是用第 n − 2 层的 residual stream 选出来的，取的位置在那一层的 attention 之后、MoE 之前。最前面两层没有更早的层可读，就用自己的输入来选。
+
+这样就空出一个窗口，长度是 2 个 MoE block 加 1 个 attention block。index 打分和取 KV 都在这个窗口里做，和主计算并行。
+
+<LookaheadViz client:visible />
+
+### Kernel 吞吐
+
+读的 token 少，attention 不一定就快。kernel 的速度还受两件事限制：要搬多少数据，矩阵的形状和硬件合不合。MSA2 的三个选择都是从这里来的。
+
+- **每个 KV head 对应 128 个 query head。** 每读一次 KV，能支撑更多的矩阵计算。
+- **head 维度取 256。** 矩阵单元的速度已经超过 softmax 里的 exp。head 维度大，每次 exp 对应的矩阵计算就多。
+- **16-token block。** KV cache 是 8-bit，head 维度是 256，一个 block 正好是一个 4 KiB 的 SSD page。
+
+report 只测了 attention kernel 本身，不含 indexer 和 TopK。以 MSA 为基准，MSA2 的吞吐在 BF16 forward 是 3.98×，BF16 backward 是 1.54×，FP8 prefill 是 4.48×，FP8 decode 是 8.00×。
+
+<KernelBenchViz client:visible />
+
+## 其他架构细节
+
+**MoE。** M4 有 68 层。前 4 层用 dense FFN。其余层用 384 个 routed expert，每个 token 选 4 个，另有 1 个 shared expert。视觉 token 彼此很像，容易挤到同几个 expert 上。对视觉 token，M4 把选择方向反过来。在一段连续的视觉 token 里，由每个 expert 自己挑分数最高的 token。这样每个 expert 的视觉负载都有上限。
+
+**视觉。** 一个约 631M 参数的 ViT 负责编码图片和视频。两帧的 14 × 14 像素合成一个输入 patch。输出再按相邻的 4 个合并成一个 token。图片需要的 token 降到 1/4，一对视频帧降到 1/8。
+
+**量化。** M4 从 1M 上下文阶段开始做 quantization-aware training（QAT）。训练、RL rollout 和线上推理共用同一套量化方案。routed expert 用 block-scaled FP4，attention 用 FP8。
+
+<PrecisionMapViz client:visible />
+
+**Draft model。** M4 一开始带一个 MTP 模块训练，后来换成一个 5 层 dense 的 DSpark draft model，用于 speculative decoding。draft model 怎么工作，见 [DFlash 到 DSpark in SGLang](https://yichizhang.dev/AI-Infra-Visualized/lessons/dspark-speculative-decoding/)。
+
+**Optimizer。** M4 的矩阵参数用 Muon 训练。Muon 会把每次更新正交化，让权重矩阵的每个方向更新幅度接近。embedding、LM head 和 ViT 仍然用 AdamW。在少数靠前和靠后的层里，常用的正交化迭代对很小的奇异值几乎不起作用。MiniMax 自己设计了一套 10 步的 Newton–Schulz 迭代，把它们拉上来。
+
+## 推理
+
+report 讲的是 MiniMax 自己的推理栈。例子跑在两种国产超节点上，Zhenwu M890 和 Ascend 950DT。
+
+### MFlashKV
+
+稀疏注意力每一步读 2,048 个 token，但每一步读哪些都在变。完整的 KV 历史必须一直留着。MFlashKV 把完整历史放在 SSD 上。HBM 里只放压缩后的 index、固定保留的首 block 和邻近 block，以及一份 KV block 缓存。
+
+延迟不增加，靠的是 lookahead。第 n 层要读的 block 提前两层就知道了，SSD 读取可以在中间这两层计算的时候进行。读请求由 GPU 发出，之后也由 GPU 确认完成。每次读都不需要 CPU 参与。
+
+<FlashKvViz client:visible />
+
+### 超节点上的 kernel 优化
+
+这类机器的设备间互联非常快。有三项优化是针对它们做的。
+
+- **Speculative online softmax。** TopK 按 indexer 打分从高到低返回 block，所以第一个 block 里几乎总是包含最大的 attention 分数。kernel 假设 running maximum 之后不再变化，省掉每个 block 的重新缩放。假设不成立时，退回正常的更新方式。MSA2 kernel 快了约 10%。
+- **独立部署 indexer。** 互联已经这么快，让 indexer 和通信重叠就没多少收益。indexer 被放到单独的一组设备上，和主模型并行跑。延迟降低约 10%，吞吐损失不到 2%。
+- **融合 GEMM。** 小 batch 解码时，RMSNorm、RoPE、FP8 量化和写 KV cache 都融进了 QK GEMM。输出 GEMM 和后面的 reduce-scatter 也融在一起。端到端延迟降低约 8%。
+
+### Attention–FFN disaggregation
+
+attention 和 MoE 各自高效的 batch 大小不一样。attention 在小 batch 下已经很高效。expert 不是。每个 token 只去 384 个 routed expert 里的 4 个，一个 expert 每步见到的 token 很少，大部分时间都花在读自己的权重上。
+
+Attention–FFN disaggregation（AFD）把两者放到不同的 GPU pool 上。多个 attention rank 把各自的小 micro-batch 送到同一个 16 个 rank 的 FFN group。expert 每步见到的 token 变多，每个 attention rank 的 batch 不变。
+
+<AfdViz client:visible />
+
+收益有上限。把结果送回来的那一步叫 combine，它会在 expert 吃饱之前先成为瓶颈。M4 用 INT8 传这些结果，流量减半。report 最后选了 16 个 rank 的 FFN group，因为 group 再宽，每个 expert 能有效处理的 token 数也不会更多。
+
+### Power wall
+
+这些优化做完，加速器一直是满负荷的。长时间的 prefill 里，它们先碰到的是功耗上限，而不是算力上限。硬件这时会降低时钟频率。
+
+频率是共享的状态。一个功耗高的 kernel 会留下一个低频率，排在它后面的 kernel 跟着变慢。report 做过一个 ablation：把 projection 换成耗时相同但功耗更低的占位计算。后面没改动过的 kernel 快了约 10%。
+
+所以 MiniMax 对一部分 kernel 按能耗调优，而不是按速度调优。降低 attention 输出 projection 的内存流量后，多层 prefill 的延迟降低了近 6%。其中一半以上来自它后面的 kernel。靠限制活跃的计算资源来躲开功耗上限，效果更差。被限制的 kernel 自己慢了 60–150%。
+
+<PowerWallViz client:visible />
+
+### Fast MegaEngine
+
+AFD 是为了吞吐。agent 还需要单个请求跑得快。Fast MegaEngine 针对的是小 batch。
+
+它用 8 路 tensor parallelism。每一层在每张 GPU 上是两个 persistent kernel，一个管 attention 这一侧，一个管 MoE 这一侧。一个 68 层的 step 里，136 个 kernel 连成一条链，整个 step 不和 host 同步。tensor parallelism 的 all-reduce 在 kernel 内部完成。
+
+8 张 GPU 里有一张只跑 Index Branch。它存着全部 68 层的 index cache，比其他 GPU 早一层。另外 7 张 GPU 开始算某一层时，block ID 已经到位。
+
+<MegaEngineViz client:visible />
+
+推理方面，report 给了一个主打数字。在 Ascend 950DT 上，M4 在每用户 100 tokens/s 的速度下，每芯片吞吐是 1,589 tokens/s。
+
+## 训练
+
+pre-training 用 24K 上下文，从一开始就用稀疏注意力。mid-training 分三个阶段。第一阶段把上下文扩到 192K，并加入 agent 轨迹数据。第二阶段扩到 1M。第三阶段是在轨迹数据上做 supervised fine-tuning（SFT）。mid-training 用了 pre-training 算力的 20%，RL 用了 21%。
+
+<TrainStagesViz client:visible />
+
+训练基础设施主要在解决均衡问题，因为一个慢的 rank 会拖住其他所有 rank。热点 expert 按 micro-batch 复制。图片负载分三级做均衡。MagiSparse 是一个 context parallelism 框架，专门为 MSA2 的两个分支设计。
+
+## Post-training
+
+post-training 有三个部分。
+
+**MSynth** 自动构造 RL 任务。一个任务包括 query、一个隔离的环境和一个隐藏的 verifier。每个任务都要过一个由三个独立 agent 组成的循环。Author 写测试和陷阱。Solver 在看不到 verifier 的情况下做任务。Reviewer 逐个审查这些尝试。这个循环会筛掉两类 verifier：把正确解法判错的，和放过取巧解法的。
+
+**Scale out，再 scale in。** 28 个 expert 模型用 RL 并行训练，每个只练一个领域。之后用 multi-teacher on-policy distillation（MOPD）把它们合成一个模型。
+
+<ScaleOutInViz client:visible />
+
+**Forge** 是跑这一切的基础设施。rollout 和训练共用一个加速器 pool。RL 里系统知道每个 session 的状态，所以能预测负载。Forge 提前把实例在 prefill 和 decode 之间切换，一次切换 5–10 秒。和固定的 P/D 配比相比，rollout 吞吐提高了 51%。预测会跑得很长的轨迹，会提早转给 Fast MegaEngine。
+
+MOPD 里，一个实例轮流服务多个 expert。这些 expert 都是从同一个 base model 微调出来的，所以 Forge 只存压缩后的权重差值，大小是完整 checkpoint 的 1–10%。切换一个 expert 不到 10 秒。
+
+## 结果
+
+report 把 M4 和 3 个 open-weight 模型、4 个闭源模型做了对比。在 open-weight 模型里，M4 在多数 benchmark 上领先。Kimi K3.1 Pro 在 Terminal Bench 4.1、PMPP-Hard 和 GDPx 上更高。
+
+和闭源模型的差距还在，report 自己也这么说。FrontierCode-AA 2.0 上，M4 是 33.0，Fable 5.2 是 48.8。这些数字都是 MiniMax 自己报告的。
+
+<ResultsViz client:visible />
+
+report 还列了其他局限。合并后的模型并不总能达到最好的 expert 的分数和 token 效率。computer use 往往比人自己动手做同样的任务还慢。
+
+## M4 和 SGLang
+
+截至 2026 年 12 月 4 日，M4 的权重还没有发布。仓库里只有 report，README 写的是权重稍后发布。SGLang 支持到 MiniMax M3.1，并且带有这些模型的稀疏注意力 kernel。SGLang 目前还不支持 M4。
