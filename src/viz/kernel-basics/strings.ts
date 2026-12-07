@@ -233,3 +233,33 @@ export const TRACE = {
   after: { zh: "优化后 · fused kernel", en: "After · fused kernel" },
   start: { zh: "还没开始执行", en: "Nothing has run yet" },
 } as const;
+
+export const FLOW = {
+  title: { zh: "一次调用从 Python 到 GPU", en: "One call, from Python to the GPU" },
+  note: {
+    zh: "以 RMSNorm 层为例 · 虚线框是 CUDA graph 管的范围",
+    en: "The RMSNorm layer as the example · the dashed box is what a CUDA graph covers",
+  },
+  cpu: { zh: "CPU · Python 进程", en: "CPU · Python process" },
+  gpu: { zh: "GPU", en: "GPU" },
+  graph: { zh: "CUDA graph：录下启动，整张重放", en: "CUDA graph: record launches, replay" },
+  yes: { zh: "支持", en: "supported" },
+  no: { zh: "不支持", en: "not supported" },
+  nodes: {
+    model: { name: { zh: "模型代码", en: "Model code" }, detail: { zh: "norm(x, residual)", en: "norm(x, residual)" } },
+    pick: { name: { zh: "层里选路", en: "Layer picks a path" }, detail: { zh: "if / else", en: "if / else" } },
+    compile: { name: { zh: "编译（只在第一次）", en: "Compile (first call)" }, detail: { zh: "C++ 源码 → GPU 机器码", en: "C++ → GPU machine code" } },
+    launch: { name: { zh: "启动", en: "Launch" }, detail: { zh: "函数 + 数据地址", en: "function + data addresses" } },
+    torch: { name: { zh: "PyTorch 版本", en: "PyTorch version" }, detail: { zh: "11 个通用 kernel", en: "11 generic kernels" } },
+    threads: { name: { zh: "GPU 线程执行", en: "GPU threads run it" }, detail: { zh: "grid → block → 线程", en: "grid → block → thread" } },
+    memory: { name: { zh: "显存（HBM）", en: "GPU memory (HBM)" }, detail: { zh: "x、residual、权重", en: "x, residual, weight" } },
+  },
+  steps: [
+    { zh: "Python 里的模型代码调用 norm(x, residual)", en: "Model code in Python calls norm(x, residual)" },
+    { zh: "这个层自己选路：硬件和数据类型都支持，就走 fused kernel", en: "The layer picks a path: the fused kernel, if the hardware and data type support it" },
+    { zh: "第一次调用时，把 C++ 源码编译成 GPU 机器码并存起来", en: "On the first call, the C++ source is compiled into GPU machine code and cached" },
+    { zh: "CPU 向 GPU 发一次启动：跑哪个函数，数据在哪", en: "The CPU sends the GPU one launch: which function to run, and where the data is" },
+    { zh: "GPU 上的线程同时执行这个函数，读写显存里的 tensor", en: "GPU threads run the function at the same time, reading and writing tensors in GPU memory" },
+    { zh: "结果留在显存里，Python 接着跑下一行", en: "The result stays in GPU memory, and Python moves on to the next line" },
+  ],
+} as const;

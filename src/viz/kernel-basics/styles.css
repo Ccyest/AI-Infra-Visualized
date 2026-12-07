@@ -218,3 +218,11 @@
   .kb-counter { grid-template-columns: 7.5rem 1fr 1.6rem; }
   .kb-trace-delta { display: block; margin-left: 0; }
 }
+
+/* 图:一次调用从 Python 到 GPU */
+.kb-flow-lane { fill: color-mix(in srgb, var(--muted) 6%, var(--surface)); stroke: var(--grid); }
+.kb-flow-node rect { fill: var(--surface); stroke: var(--axis); stroke-width: 1.5; transition: fill 0.25s ease, stroke 0.25s ease; }
+.kb-flow-node.is-alt rect { stroke-dasharray: 4 3; }
+.kb-flow-node.is-active rect { fill: color-mix(in srgb, var(--accent) 14%, var(--surface)); stroke: var(--accent); stroke-width: 2.5; }
+.kb-arch text.kb-flow-name { font-weight: 650; }
+.kb-arch text.kb-flow-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }

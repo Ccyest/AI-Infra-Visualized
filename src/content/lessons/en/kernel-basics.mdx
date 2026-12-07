@@ -35,6 +35,7 @@ import LayerMapViz from "../../../viz/kernel-basics/LayerMapViz";
 import GemmViz from "../../../viz/kernel-basics/GemmViz";
 import RmsNormViz from "../../../viz/kernel-basics/RmsNormViz";
 import ScaleDriftViz from "../../../viz/kernel-basics/ScaleDriftViz";
+import CallPathViz from "../../../viz/kernel-basics/CallPathViz";
 import KernelRunViz from "../../../viz/kernel-basics/KernelRunViz";
 import FusionViz from "../../../viz/kernel-basics/FusionViz";
 import CodeTraceViz from "../../../viz/kernel-basics/CodeTraceViz";
@@ -137,6 +138,20 @@ RMSNorm cuts off the compounding. In the decoder diagram above, it sits right at
 That's what “numerically stable” means here: layer after layer, the values stay in a range the number format can store accurately.
 
 ## How a kernel runs
+
+### From Python to the GPU
+
+Before zooming into threads, here's the whole trip one call makes. We'll use the RMSNorm layer as the example.
+
+<CallPathViz client:visible lang="en" />
+
+Two things in this picture are easy to mix up.
+
+**The PyTorch path ends in kernels too.** Python never does the math itself. Each PyTorch operation calls a CUDA kernel that ships with PyTorch, already compiled. So both branches end up launching kernels on the GPU. One branch launches a string of general-purpose kernels; the other launches a single kernel written for exactly this job.
+
+**A CUDA graph isn't code.** It's closer to a playlist. A forward pass makes a long series of launches, and each one costs the CPU a little time. A CUDA graph records that series once, then replays the whole list with a single command. The kernels inside are the same ones. The [Breakable CUDA Graph lesson](https://yichizhang.dev/AI-Infra-Visualized/en/lessons/breakable-cuda-graph/) goes deeper.
+
+As for “CUDA” itself, the name covers a whole toolkit: a C++ dialect for writing kernels, a compiler that turns them into GPU machine code, the runtime and driver that carry launches from the CPU to the GPU, ready-made libraries such as cuBLAS, and extras such as CUDA graphs. The compiler is there because a GPU has its own instruction set, different from the x86 or ARM instructions a CPU runs.
 
 ### Threads, warps, and blocks
 

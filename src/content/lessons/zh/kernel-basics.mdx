@@ -35,6 +35,7 @@ import LayerMapViz from "../../../viz/kernel-basics/LayerMapViz";
 import GemmViz from "../../../viz/kernel-basics/GemmViz";
 import RmsNormViz from "../../../viz/kernel-basics/RmsNormViz";
 import ScaleDriftViz from "../../../viz/kernel-basics/ScaleDriftViz";
+import CallPathViz from "../../../viz/kernel-basics/CallPathViz";
 import KernelRunViz from "../../../viz/kernel-basics/KernelRunViz";
 import FusionViz from "../../../viz/kernel-basics/FusionViz";
 import CodeTraceViz from "../../../viz/kernel-basics/CodeTraceViz";
@@ -137,6 +138,20 @@ RMSNorm 把这种累乘掐断了。在上面那张 decoder 结构图里，它就
 这就是这里说的“数值稳定”：一层接一层算下去，数值始终待在数值格式存得准的范围里。
 
 ## kernel 到底是怎么跑的
+
+### 从 Python 到 GPU
+
+钻进线程之前，先把一次调用的全程走一遍。例子还是 RMSNorm 这个层。
+
+<CallPathViz client:visible />
+
+这张图里有两处特别容易搞混。
+
+**PyTorch 那条路，最后跑的也是 kernel。** Python 自己从来不做计算。每个 PyTorch 运算背后，调用的都是 PyTorch 自带的、早就编译好的 CUDA kernel。所以两条路最后都是在 GPU 上启动 kernel，区别只是：一条路启动一长串通用 kernel，另一条路只启动一个专门为这件事写的 kernel。
+
+**CUDA graph 不是代码。** 它更像一张播放列表。一次前向计算要发出一长串启动，每一次都要占 CPU 一点时间。CUDA graph 把这一串启动录下来一次，之后一条指令就能整张重放。列表里的 kernel 还是原来那些。想深入可以看 [Breakable CUDA Graph 那一课](https://yichizhang.dev/AI-Infra-Visualized/lessons/breakable-cuda-graph/)。
+
+至于“CUDA”这个词本身，它指的是一整套工具：一门用来写 kernel 的 C++ 方言，一个把 kernel 编译成 GPU 机器码的编译器，负责把启动指令从 CPU 送到 GPU 的运行时和驱动，cuBLAS 这类现成的库，再加上 CUDA graph 这样的附加功能。之所以要有专门的编译器，是因为 GPU 有自己的一套指令集，和 CPU 跑的 x86、ARM 指令不是一回事。
 
 ### 线程、warp 和 block
 
