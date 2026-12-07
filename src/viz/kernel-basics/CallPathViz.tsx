@@ -10,6 +10,7 @@ type NodeId = keyof typeof FLOW.nodes;
 const NODES: Record<NodeId, { x: number; y: number; w: number; mono?: boolean; alt?: boolean }> = {
   model: { x: 40, y: 64, w: 150, mono: true },
   pick: { x: 226, y: 64, w: 130, mono: true },
+  rules: { x: 28, y: 132, w: 178, alt: true },
   compile: { x: 420, y: 64, w: 180 },
   launch: { x: 658, y: 64, w: 180 },
   torch: { x: 420, y: 132, w: 180, alt: true },
@@ -17,7 +18,7 @@ const NODES: Record<NodeId, { x: number; y: number; w: number; mono?: boolean; a
   memory: { x: 420, y: 238, w: 180 },
 };
 const NODE_H = 46;
-const ACTIVE: NodeId[][] = [["model"], ["pick"], ["compile"], ["launch"], ["threads", "memory"], ["memory", "model"]];
+const ACTIVE: NodeId[][] = [["model"], ["pick", "rules"], ["compile"], ["launch"], ["threads", "memory"], ["memory", "model"]];
 const TOTAL = ACTIVE.length - 1;
 
 type Direction = "down" | "left" | "right" | "up";
@@ -51,14 +52,15 @@ export default function CallPathViz({ lang = "zh" }: { lang?: Locale }) {
           <g className="kb-arch-wire">
             <path d="M190 87 H218" /><Head x={226} y={87} dir="right" />
             <path d="M356 87 H412" /><Head x={420} y={87} dir="right" />
-            <path d="M291 110 V154 H412" /><Head x={420} y={154} dir="right" />
+            <path d="M206 154 H262 V118" /><Head x={262} y={110} dir="up" />
+            <path d="M322 110 V154 H412" /><Head x={420} y={154} dir="right" />
             <path d="M600 87 H650" /><Head x={658} y={87} dir="right" />
             <path d="M600 154 H700 V118" /><Head x={700} y={110} dir="up" />
             <path d="M790 110 V230" /><Head x={790} y={238} dir="down" />
             <path d="M616 261 H642" /><Head x={658} y={261} dir="right" /><Head x={600} y={261} dir="left" />
           </g>
           <text x={388} y={79} textAnchor="middle" className="kb-arch-muted">{FLOW.yes[lang]}</text>
-          <text x={352} y={147} textAnchor="middle" className="kb-arch-muted">{FLOW.no[lang]}</text>
+          <text x={368} y={147} textAnchor="middle" className="kb-arch-muted">{FLOW.no[lang]}</text>
 
           {(Object.keys(NODES) as NodeId[]).map((id) => {
             const node = NODES[id];

@@ -248,6 +248,7 @@ export const FLOW = {
   nodes: {
     model: { name: { zh: "模型代码", en: "Model code" }, detail: { zh: "norm(x, residual)", en: "norm(x, residual)" } },
     pick: { name: { zh: "层里选路", en: "Layer picks a path" }, detail: { zh: "if / else", en: "if / else" } },
+    rules: { name: { zh: "提前测好的规则", en: "Rules measured ahead" }, detail: { zh: "GPU · hidden size · token 数", en: "GPU · hidden size · tokens" } },
     compile: { name: { zh: "编译（只在第一次）", en: "Compile (first call)" }, detail: { zh: "C++ 源码 → GPU 机器码", en: "C++ → GPU machine code" } },
     launch: { name: { zh: "启动", en: "Launch" }, detail: { zh: "函数 + 数据地址", en: "function + data addresses" } },
     torch: { name: { zh: "PyTorch 版本", en: "PyTorch version" }, detail: { zh: "11 个通用 kernel", en: "11 generic kernels" } },
@@ -256,7 +257,7 @@ export const FLOW = {
   },
   steps: [
     { zh: "Python 里的模型代码调用 norm(x, residual)", en: "Model code in Python calls norm(x, residual)" },
-    { zh: "这个层自己选路：硬件和数据类型都支持，就走 fused kernel", en: "The layer picks a path: the fused kernel, if the hardware and data type support it" },
+    { zh: "这个层按提前测好的规则选路：条件都满足，就走 fused kernel", en: "The layer picks a path by rules measured ahead of time: the fused kernel, if the conditions are met" },
     { zh: "第一次调用时，把 C++ 源码编译成 GPU 机器码并存起来", en: "On the first call, the C++ source is compiled into GPU machine code and cached" },
     { zh: "CPU 向 GPU 发一次启动：跑哪个函数，数据在哪", en: "The CPU sends the GPU one launch: which function to run, and where the data is" },
     { zh: "GPU 上的线程同时执行这个函数，读写显存里的 tensor", en: "GPU threads run the function at the same time, reading and writing tensors in GPU memory" },

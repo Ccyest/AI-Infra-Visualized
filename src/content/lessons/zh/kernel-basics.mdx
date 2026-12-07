@@ -145,11 +145,13 @@ RMSNorm 把这种累乘掐断了。在上面那张 decoder 结构图里，它就
 
 <CallPathViz client:visible />
 
-这张图里有两处特别容易搞混。
+这张图里有三处值得多说两句。
 
 **PyTorch 那条路，最后跑的也是 kernel。** Python 自己从来不做计算。每个 PyTorch 运算背后，调用的都是 PyTorch 自带的、早就编译好的 CUDA kernel。所以两条路最后都是在 GPU 上启动 kernel，区别只是：一条路启动一长串通用 kernel，另一条路只启动一个专门为这件事写的 kernel。
 
 **CUDA graph 不是代码。** 它更像一张播放列表。一次前向计算要发出一长串启动，每一次都要占 CPU 一点时间。CUDA graph 把这一串启动录下来一次，之后一条指令就能整张重放。列表里的 kernel 还是原来那些。想深入可以看 [Breakable CUDA Graph 那一课](https://yichizhang.dev/AI-Infra-Visualized/lessons/breakable-cuda-graph/)。
+
+**走哪条路，是提前测出来的。** 没有人会在处理请求的时候现场测速：测速本身要花时间，结果还会抖。kernel 上线之前，工程师会在目标 GPU 上把各种 hidden size 和 token 数都跑一遍 benchmark，再把结论写进代码，变成几条规则和几张小表。SGLang 的 RMSNorm 源码里就有这样一张表，上面的注释直接写着 `Measured on B200`。到了运行时，这个层只看三样东西：是哪款 GPU、hidden size 多大、这次有多少 token。代价是，换一代 GPU，表里的数可能就不对了，得重新测一遍。[norm.py](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/ops/layernorm/norm.py)
 
 至于“CUDA”这个词本身，它指的是一整套工具：一门用来写 kernel 的 C++ 方言，一个把 kernel 编译成 GPU 机器码的编译器，负责把启动指令从 CPU 送到 GPU 的运行时和驱动，cuBLAS 这类现成的库，再加上 CUDA graph 这样的附加功能。之所以要有专门的编译器，是因为 GPU 有自己的一套指令集，和 CPU 跑的 x86、ARM 指令不是一回事。
 

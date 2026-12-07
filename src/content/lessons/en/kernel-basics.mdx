@@ -145,11 +145,13 @@ Before zooming into threads, here's the whole trip one call makes. We'll use the
 
 <CallPathViz client:visible lang="en" />
 
-Two things in this picture are easy to mix up.
+Three things in this picture deserve a closer look.
 
 **The PyTorch path ends in kernels too.** Python never does the math itself. Each PyTorch operation calls a CUDA kernel that ships with PyTorch, already compiled. So both branches end up launching kernels on the GPU. One branch launches a string of general-purpose kernels; the other launches a single kernel written for exactly this job.
 
 **A CUDA graph isn't code.** It's closer to a playlist. A forward pass makes a long series of launches, and each one costs the CPU a little time. A CUDA graph records that series once, then replays the whole list with a single command. The kernels inside are the same ones. The [Breakable CUDA Graph lesson](https://yichizhang.dev/AI-Infra-Visualized/en/lessons/breakable-cuda-graph/) goes deeper.
+
+**The choice of path is measured ahead of time.** Nobody benchmarks while serving requests: it would take time, and the numbers would jitter. Before a kernel ships, engineers benchmark it on the target GPU across hidden sizes and token counts. The conclusions go into the code as a few rules and small tables. SGLang's RMSNorm source has one such table, with the comment `Measured on B200` right above it. At run time the layer only checks which GPU it's on, the hidden size, and the token count. The catch is that a new GPU generation can make those tables wrong, so they have to be measured again. [norm.py](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/ops/layernorm/norm.py)
 
 As for “CUDA” itself, the name covers a whole toolkit: a C++ dialect for writing kernels, a compiler that turns them into GPU machine code, the runtime and driver that carry launches from the CPU to the GPU, ready-made libraries such as cuBLAS, and extras such as CUDA graphs. The compiler is there because a GPU has its own instruction set, different from the x86 or ARM instructions a CPU runs.
 
