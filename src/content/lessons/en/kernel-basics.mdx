@@ -10,6 +10,8 @@ references:
     url: "https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/README.md"
   - label: "sglang#29630: [RFC] Introduce a unified sglang.kernels namespace for kernel organization and dispatch"
     url: "https://github.com/sgl-project/sglang/issues/29630"
+  - label: "sglang#47503: [Perf] rmsnorm: One SM100-tuned JIT template for plain, fused residual-add and fp8 per-tensor quant"
+    url: "https://github.com/sgl-project/sglang/pull/47503"
   - label: "SGLang: Development Guide for JIT Kernels"
     url: "https://docs.sglang.io/docs/developer_guide/development_jit_kernel_guide"
   - label: "SGLang: Quantization"
@@ -35,6 +37,7 @@ import RmsNormViz from "../../../viz/kernel-basics/RmsNormViz";
 import ScaleDriftViz from "../../../viz/kernel-basics/ScaleDriftViz";
 import KernelRunViz from "../../../viz/kernel-basics/KernelRunViz";
 import FusionViz from "../../../viz/kernel-basics/FusionViz";
+import CodeTraceViz from "../../../viz/kernel-basics/CodeTraceViz";
 
 ## Background
 
@@ -197,3 +200,76 @@ When an operator has several implementations, SGLang keeps them behind one entry
 The best layout also depends on the batch. SGLang's RMSNorm kernel uses one thread layout for decode steps with only a few tokens, and another for long prefills, where several rows can share one block. Both give the same result, and SGLang picks between them based on the number of tokens.
 
 The operators themselves change slowly. But every new GPU, new number format, and new batch shape calls for yet another implementation of the same math—which is why an inference engine keeps piling up kernels.
+
+## Code example
+
+Time to look at real code. The example is the pair this article keeps coming back to: add the residual, then run RMSNorm. SGLang ships it both ways, so we can put the two versions side by side.
+
+### Before: plain PyTorch
+
+This is SGLang's reference implementation, lightly trimmed. It's the version every faster kernel gets tested against. [layernorm.py](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/layers/layernorm.py)
+
+```python
+# RMSNorm.forward_native (trimmed)
+x = x.to(torch.float32)
+x = x + residual.to(torch.float32)  # add the residual
+residual = x.to(orig_dtype)  # keep the sum for the next block
+variance = x.pow(2).mean(dim=-1, keepdim=True)
+x = x * torch.rsqrt(variance + eps)
+x = (x * self.weight).to(orig_dtype)
+```
+
+It reads exactly like the math, which is what makes it a good reference. The catch is how it runs. Every operation here (`.to`, `+`, `.pow`, `.mean`, `*`) is its own kernel. Each one reads a whole tensor from global memory and writes a whole new tensor back. Step through it and watch the counters.
+
+<CodeTraceViz client:visible lang="en" />
+
+Six lines turn into 11 kernel launches, 10 full-tensor reads, and 8 full-tensor writes. The arithmetic in between is tiny. RMSNorm is memory-bound, so most of the work here is hauling the same numbers back and forth.
+
+### After: one fused kernel
+
+On the GPU path, the same layer makes a single call:
+
+```python
+# RMSNorm.forward_cuda (trimmed)
+_jit_fused_add_rmsnorm(
+    x, residual, self.weight.data, self.variance_epsilon
+)
+return x, residual  # both were updated in place
+```
+
+That call launches one kernel. Here's what each thread does inside it, condensed from the real source. [rmsnorm.cuh](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/jit/csrc/elementwise/rmsnorm.cuh)
+
+```cpp
+// rmsnorm.cuh, fused-add mode (condensed): what one thread does
+
+// 1. load my slice of x and of residual: global memory -> registers
+x.load(input_ptr, ...);
+res.load(residual_ptr, ...);
+
+// 2. add in registers, write the sum back as the new residual
+x = x + res;
+x.store(residual_ptr, ...);
+
+// 3. square and accumulate; v is x as a 32-bit float
+acc = fmaf(v, v, acc);
+
+// 4. combine partial sums across the warp, then one rsqrt per row
+float sum = warp::reduce_sum(acc);
+const float r = math::rsqrt(sum * kInvDim + params.eps);
+
+// 5. scale by r and the weight, still in registers; write over x
+out = cast<T>(x * w * r);
+out.store(input_ptr, ...);
+```
+
+### The logic behind it
+
+Three things changed, and none of them is the math.
+
+1. **One launch instead of eleven.** Every launch has a fixed cost before any data moves. At decode sizes there's very little data to spread that cost over.
+2. **The data stays in registers.** Each thread loads its slice of `x` and `residual` once. The add, the squares, and the scaling all happen on values it's already holding. Then it writes twice: the new residual and the result. No intermediate tensor ever touches global memory, so it's 2 full-tensor reads and 2 writes instead of 10 and 8.
+3. **Wide math without wide tensors.** For accuracy, the PyTorch version converts whole tensors to 32-bit floats, which doubles the bytes it moves. The kernel reads and writes 16-bit values and only widens them to 32 bits inside registers.
+
+The results still match. SGLang tests the fused kernel against the PyTorch version, and the residual it writes is bit-for-bit the same sum. [sglang#47503](https://github.com/sgl-project/sglang/pull/47503)
+
+Even this kernel keeps getting rewritten. That same PR replaced the previous fused kernel with one tuned for Blackwell GPUs: each thread loads 32 bytes at a time instead of 16, and a row that spans several warps syncs once instead of twice. On a B200, with 4,096 features and a single token, one launch went from 1.70 µs to 1.20 µs.

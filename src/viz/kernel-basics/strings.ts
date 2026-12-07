@@ -222,3 +222,14 @@ export const DRIFT = {
   atEnd: { zh: "没有归一化，第 32 层", en: "No normalization, layer 32" },
   cross: { zh: "越过 FP16 界限的层", en: "Layer that crosses an FP16 limit" },
 } as const;
+
+export const TRACE = {
+  title: { zh: "同一段计算的两种写法", en: "Two ways to write the same computation" },
+  note: {
+    zh: "输入为 16 bit · 每个 PyTorch 运算记一次 kernel 启动 · 只数整张 [T, H] tensor 的读写，权重向量和 [T, 1] 的小 tensor 不计",
+    en: "16-bit input · one kernel launch counted per PyTorch operation · only full [T, H] tensors are counted; the weight vector and small [T, 1] tensors are not",
+  },
+  before: { zh: "优化前 · PyTorch", en: "Before · PyTorch" },
+  after: { zh: "优化后 · fused kernel", en: "After · fused kernel" },
+  start: { zh: "还没开始执行", en: "Nothing has run yet" },
+} as const;

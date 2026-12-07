@@ -10,6 +10,8 @@ references:
     url: "https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/README.md"
   - label: "sglang#29630：[RFC] Introduce a unified sglang.kernels namespace for kernel organization and dispatch"
     url: "https://github.com/sgl-project/sglang/issues/29630"
+  - label: "sglang#47503：[Perf] rmsnorm: One SM100-tuned JIT template for plain, fused residual-add and fp8 per-tensor quant"
+    url: "https://github.com/sgl-project/sglang/pull/47503"
   - label: "SGLang：Development Guide for JIT Kernels"
     url: "https://docs.sglang.io/docs/developer_guide/development_jit_kernel_guide"
   - label: "SGLang：Quantization"
@@ -35,6 +37,7 @@ import RmsNormViz from "../../../viz/kernel-basics/RmsNormViz";
 import ScaleDriftViz from "../../../viz/kernel-basics/ScaleDriftViz";
 import KernelRunViz from "../../../viz/kernel-basics/KernelRunViz";
 import FusionViz from "../../../viz/kernel-basics/FusionViz";
+import CodeTraceViz from "../../../viz/kernel-basics/CodeTraceViz";
 
 ## 背景
 
@@ -197,3 +200,76 @@ SGLang 的 RMSNorm kernel 就有这种融合版本，叫 `fused_add_rmsnorm`。�
 哪种线程布局最合适，还得看 batch。SGLang 的 RMSNorm kernel 给 token 很少的 decode 步准备了一种线程布局，给很长的 prefill 准备了另一种，后者可以让几行数据挤在同一个 block 里。两种布局算出来的结果一样，SGLang 按 token 数量来挑。
 
 算子本身变得很慢。可每来一代新 GPU、一种新数值格式、一种新的 batch 形状，同一个数学运算就得再实现一遍，所以推理引擎里的 kernel 才会越攒越多。
+
+## 代码范例
+
+该看看真代码了。例子就用这篇文章反复提到的那一对：先加残差，再做 RMSNorm。这两种写法 SGLang 里都有，正好摆在一起对比。
+
+### 优化前：直接用 PyTorch 写
+
+这是 SGLang 里的参考实现，稍微删减了一下。每一个更快的 kernel，都要拿它来对答案。[layernorm.py](https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/layers/layernorm.py)
+
+```python
+# RMSNorm.forward_native (trimmed)
+x = x.to(torch.float32)
+x = x + residual.to(torch.float32)  # add the residual
+residual = x.to(orig_dtype)  # keep the sum for the next block
+variance = x.pow(2).mean(dim=-1, keepdim=True)
+x = x * torch.rsqrt(variance + eps)
+x = (x * self.weight).to(orig_dtype)
+```
+
+它读起来和数学公式一模一样，所以适合当标准答案。问题出在它是怎么跑的。这里的每一个运算（`.to`、`+`、`.pow`、`.mean`、`*`）都是一个独立的 kernel，每个 kernel 都要从 global memory 里读一整张 tensor，再写回一整张新的 tensor。一步步点下去，看看计数器怎么涨。
+
+<CodeTraceViz client:visible />
+
+六行代码，变成了 11 次 kernel 启动、10 次整张 tensor 的读取、8 次整张 tensor 的写入。中间真正的算术却少得可怜。RMSNorm 是 memory-bound 的，所以这里大部分功夫都花在把同一批数搬来搬去上。
+
+### 优化后：融合成一个 kernel
+
+走 GPU 路径时，同一个层只调用一次：
+
+```python
+# RMSNorm.forward_cuda (trimmed)
+_jit_fused_add_rmsnorm(
+    x, residual, self.weight.data, self.variance_epsilon
+)
+return x, residual  # both were updated in place
+```
+
+这一次调用只启动一个 kernel。下面是每个线程在里面干的事，从真实源码里浓缩出来的。[rmsnorm.cuh](https://github.com/sgl-project/sglang/blob/main/python/sglang/kernels/jit/csrc/elementwise/rmsnorm.cuh)
+
+```cpp
+// rmsnorm.cuh, fused-add mode (condensed): what one thread does
+
+// 1. load my slice of x and of residual: global memory -> registers
+x.load(input_ptr, ...);
+res.load(residual_ptr, ...);
+
+// 2. add in registers, write the sum back as the new residual
+x = x + res;
+x.store(residual_ptr, ...);
+
+// 3. square and accumulate; v is x as a 32-bit float
+acc = fmaf(v, v, acc);
+
+// 4. combine partial sums across the warp, then one rsqrt per row
+float sum = warp::reduce_sum(acc);
+const float r = math::rsqrt(sum * kInvDim + params.eps);
+
+// 5. scale by r and the weight, still in registers; write over x
+out = cast<T>(x * w * r);
+out.store(input_ptr, ...);
+```
+
+### 优化逻辑
+
+变了三件事，没有一件是数学本身。
+
+1. **启动从十一次变成一次。** 每次启动都有一笔固定开销，数据还没开始搬就得先付。decode 的时候数据很少，这笔开销就显得特别大。
+2. **数据一直留在寄存器里。** 每个线程把自己那一段 `x` 和 `residual` 各读一次，相加、平方、缩放，全都在手里现成的数上做完。最后只写两次：新的 residual 和结果。中间没有任何一张临时 tensor 碰过 global memory，所以整张 tensor 的读写从 10 次和 8 次，降到 2 次和 2 次。
+3. **用宽的格式算，不用宽的格式存。** PyTorch 版本为了算得准，把整张 tensor 都转成 32 bit 浮点，搬运的字节数直接翻倍。kernel 读和写都是 16 bit，只在寄存器里才把数加宽到 32 bit。
+
+结果还是对得上的。SGLang 会拿 fused kernel 和 PyTorch 版本对比测试，它写出的 residual 和 PyTorch 算的那个和逐 bit 相同。[sglang#47503](https://github.com/sgl-project/sglang/pull/47503)
+
+就连这个 kernel 也一直在被重写。上面这个 PR 把之前的 fused kernel 换成了专门为 Blackwell GPU 调过的版本：每个线程一次读 32 字节而不是 16 字节，一行跨多个 warp 时只同步一次而不是两次。在 B200 上，4,096 个特征、只有一个 token 时，一次启动从 1.70 微秒降到了 1.20 微秒。

@@ -189,3 +189,32 @@
 .kb-chart text.kb-chart-limit-label { fill: var(--series-8); }
 .kb-chart-line { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
 .kb-chart text.kb-chart-mark { fill: var(--ink); font-weight: 650; font-size: 12px; }
+
+/* 图:同一段计算的两种写法(代码范例) */
+.kb-trace { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 0.8rem; align-items: start; }
+.kb-code { list-style: none; margin: 0 0 0.7rem; padding: 0; display: grid; gap: 3px; }
+.kb-code li {
+  font: 0.78rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted);
+  padding: 0.2rem 0.5rem;
+  border-left: 3px solid transparent;
+  border-radius: 0 6px 6px 0;
+  overflow-wrap: anywhere;
+  transition: background 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+}
+.kb-code li.is-done { color: var(--ink); }
+.kb-code li.is-now { color: var(--ink); border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.kb-counters { display: grid; gap: 0.35rem; }
+.kb-counter { display: grid; grid-template-columns: 9.5rem 1fr 1.6rem; align-items: center; gap: 0.5rem; font-size: 0.78rem; color: var(--ink-2); }
+.kb-counter b { color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+.kb-counter-blocks { display: flex; flex-wrap: wrap; gap: 3px; min-height: 12px; }
+.kb-counter-blocks i { width: 12px; height: 12px; border-radius: 3px; }
+.kb-counter-blocks i.is-launches { background: var(--ink-2); }
+.kb-counter-blocks i.is-reads { background: var(--kb-read); }
+.kb-counter-blocks i.is-writes { background: var(--kb-write); }
+.kb-trace-delta { margin-left: 1rem; color: var(--ink-2); font-size: 0.82rem; white-space: nowrap; }
+@media (max-width: 720px) {
+  .kb-trace { grid-template-columns: 1fr; }
+  .kb-counter { grid-template-columns: 7.5rem 1fr 1.6rem; }
+  .kb-trace-delta { display: block; margin-left: 0; }
+}
