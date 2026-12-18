@@ -1,6 +1,6 @@
 ---
-title: "MiniMax-M4: a walkthrough of the technical report, from MSA2 to the inference stack"
-description: "MiniMax-M4 is a 2.74T-parameter multimodal MoE model with a 1M-token context. Its technical report is built around one question: how to keep scaling a model when accelerator memory and compute are limited. This lesson walks through the report. It covers the MSA2 sparse attention, the MFlashKV cache on SSD, the inference stack, and the training and RL pipeline behind the model."
+title: "MiniMax-M4: From MSA2 Sparse Attention to the Inference Stack"
+description: "MiniMax-M4 is a **2.74T**-parameter multimodal MoE model (**66B** active per token) with a **1M**-token context. Built around model-system co-design under tight accelerator memory and compute, it pairs MSA2 sparse attention (**8.00×** higher FP8 decode kernel throughput than MSA) with SSD-backed MFlashKV, reaches **1,589 tokens/s** per Ascend 950DT chip at 100 tokens/s per user, and trains 28 domain experts on Forge."
 publishedDate: "2026-12-04"
 order: 13
 concepts: []
@@ -34,170 +34,170 @@ Adapted from the [MiniMax-M4 technical report](https://github.com/MiniMax-AI/Min
 
 ## Background
 
-M4 is an MoE model with 2.74T parameters in total. 66B of them are active for each token. It reads text, images and video, and its context window is 1M tokens.
+M4 is a 2.74T-parameter MoE model with 66B active parameters per token. It accepts text, images, and video over a 1M-token context window.
 
-The report starts from a hardware limit. HBM is the memory on an accelerator, and many accelerators have little of it. The model weights take part of it. The KV cache of every running request takes the rest. In agent workloads a request keeps growing, so its KV cache keeps growing too. Fewer requests fit, and throughput drops. A larger model makes this worse, because its weights leave less room.
+Accelerator HBM (high-bandwidth memory) is a hard bottleneck. Model weights claim a large share up front, leaving the remainder for the KV cache of active requests. In agent workloads, each request grows steadily over many turns, its KV cache expands with it, fewer concurrent requests fit in HBM, and throughput drops. Larger models leave even less room for KV cache.
 
-MiniMax also wants to train and serve on many kinds of accelerators. The report compares the Huawei Ascend 950DT with NVIDIA's GB300. The 950DT has half the HBM capacity, 144 GB against 288 GB, and half the HBM bandwidth. Its peak FP4 compute is 0.13× that of the GB300.
+MiniMax also targets heterogeneous hardware for both training and serving. Comparing Huawei's Ascend 950DT against NVIDIA's GB300, the 950DT has half the HBM capacity (144 GB vs. 288 GB), half the HBM bandwidth, and 0.13× the peak FP4 compute.
 
-So the model is designed together with the system that runs it. The diagram shows the whole model.
+M4 is therefore co-designed with its serving and training stack from the start. The diagram below lays out the full architecture.
 
 <ArchViz client:visible lang="en" />
 
 ## MSA2
 
-Every attention layer in M4 uses MiniMax Sparse Attention 2 (MSA2). Sparse attention reads only part of the context at each step. A small indexer scores the context first. Attention then runs on the selected part only. [HiSparse in SGLang](https://yichizhang.dev/AI-Infra-Visualized/en/lessons/hisparse/) explains this idea in more detail.
+Every attention layer in M4 uses MiniMax Sparse Attention 2 (MSA2). Sparse attention reads only a small fraction of the context per step: a lightweight indexer scores the context first, and attention runs only on the selected tokens. See [HiSparse in SGLang](https://yichizhang.dev/AI-Infra-Visualized/en/lessons/hisparse/) for more background on this pattern.
 
-MSA2 keeps the two branches of MSA, MiniMax's earlier sparse attention. The Index Branch scores the context block by block and selects a few blocks. The Main Branch runs exact softmax attention over the tokens in those blocks. MSA2 changes four things.
+MSA2 keeps the two-branch design of MiniMax's earlier MSA. The Index Branch scores the context block by block and picks a small set of blocks; the Main Branch runs exact softmax attention over the tokens in those blocks. MSA2 introduces four changes over MSA.
 
-### Smaller blocks
+### Finer-grained blocks
 
-MSA selects 16 blocks of 128 tokens. MSA2 selects 128 blocks of 16 tokens. Both read 2,048 tokens per query. The selection of MSA2 is 8× finer, so it can follow relevant tokens that are spread over the context.
+MSA selects 16 blocks of 128 tokens, while MSA2 selects 128 blocks of 16 tokens. Both read 2,048 tokens per query, but MSA2 selects at 8× finer granularity, making it much easier to capture relevant tokens scattered across a long context.
 
-A block of one token would be finer still. The report keeps 16 for two reasons. Top-k selection over single tokens has far more candidates. And a contiguous block of 16 tokens matches the units in which HBM and SSDs move data.
+Stopping at 16 tokens per block instead of single-token selection reflects two constraints: single-token TopK multiplies the candidate set by 16×, and a contiguous 16-token block aligns with the minimum transfer unit of HBM and SSDs.
 
 <BlockSelectViz client:visible lang="en" />
 
 ### Shared KV
 
-In the Main Branch, 128 query heads share one KV head. Each token caches one vector of 256 dimensions per layer. The vector serves as both key and value. The KV cache per token is 4× smaller than in MSA.
+In the Main Branch, 128 query heads share one KV head. Each token caches a single 256-dimensional vector per layer that serves as both key and value, cutting KV cache size per token by 4× compared with MSA.
 
-MSA used large blocks to give the attention kernel enough matrix work. In MSA2, 128 query heads read the same KV data, so the kernel gets that work from the heads. This is what makes the small blocks affordable.
+MSA needed large blocks to supply enough matrix work for the attention kernel to saturate compute units. In MSA2, 128 query heads read the same KV block, so the head dimension supplies that matrix work and small blocks stay fast.
 
-RoPE is applied to 64 of the 256 dimensions. The key uses all 256. The value uses only the other 192, which carry no rotation. If the value reused the rotated part, the attention output would carry absolute position. DeepSeek-V4 removes it with a second, inverse rotation on the output. The two rotations cancel only in exact arithmetic. When the data between them is stored in BF16 or FP8, rounding errors remain. MSA2 needs no inverse rotation.
+RoPE is applied to 64 of the 256 dimensions. The key uses all 256 dimensions, whereas the value uses only the 192 unrotated dimensions. Reusing the rotated dimensions in the value would inject absolute position into the attention output. DeepSeek-V4 cancels this with an inverse rotation on the output, which is exact only in infinite precision; storing intermediate tensors in BF16 or FP8 leaves rounding error. Skipping the rotated slice in the value removes the need for inverse rotation altogether.
 
 <SharedKvViz client:visible lang="en" />
 
 ### Compressed multi-head indexer
 
-The Index Branch has its own small keys, of dimension 128. Every four consecutive index keys are pooled into one, so a 16-token block keeps four compressed keys. The index cache and the scoring work are 4× smaller. The Main Branch still reads uncompressed keys and values.
+The Index Branch keeps its own 128-dimensional index keys. Every four consecutive index keys are pooled into one using learned weights, leaving four compressed keys per 16-token block. Both index cache size and scoring compute drop by 4×. The Main Branch still reads uncompressed keys and values.
 
-16 index heads score each compressed key. A block's score is the largest value over its heads and windows. The top 128 blocks are selected, and all 128 query heads share that selection.
+During scoring, 16 index heads take dot products against each compressed key, and a block's score is the maximum across all heads and windows without computing exponentials. The top 128 blocks are selected, and all 128 query heads share that same set of block IDs.
 
-During training, the Index Branch is detached from the backbone. A KL loss aligns each index head with the average attention of its group of eight query heads.
+During training, the Index Branch is detached from the backbone's gradients. A KL loss aligns each index head with the mean attention distribution of its assigned group of eight query heads.
 
 <IndexerViz client:visible lang="en" />
 
 ### Indexer lookahead
 
-With two branches, a layer has to select its blocks before it can run attention. The selection sits on the critical path of every layer. If the selected KV lives in host memory or on SSD, fetching it sits there too.
+A two-branch layer has a serial dependency: block selection must finish before attention can start, placing selection directly on the critical path. When selected KV blocks live in host memory or on SSD, fetch latency lands on the critical path too.
 
-MSA2 moves the selection two layers earlier. The blocks for layer n are selected from the residual stream of layer n − 2, taken after its attention and before its MoE. The first two layers have no earlier layer to read, so they select from their own input.
+MSA2 moves selection two layers earlier. The blocks for layer n are chosen from the residual stream of layer n − 2, taken after its attention and before its MoE. The first two layers have no earlier layer to read and select from their own input.
 
-This leaves a window of two MoE blocks and one attention block. Index scoring and KV fetches run inside that window, next to the main computation.
+This opens a parallel window spanning two MoE blocks and one attention block. Index scoring and KV fetches run inside that window alongside main compute, hiding their latency.
 
 <LookaheadViz client:visible lang="en" />
 
 ### Kernel throughput
 
-Reading fewer tokens does not by itself make attention faster. A kernel is also limited by how much data it moves and by how well its matrix shapes fit the hardware. Three choices in MSA2 follow from this.
+Reading fewer tokens alone does not guarantee faster attention; kernel throughput also depends on memory traffic and how well matrix shapes match the hardware. Three MSA2 dimensions target hardware utilization directly:
 
-- **128 query heads per KV head.** Each KV read feeds more matrix work.
-- **A head dimension of 256.** Matrix units have become faster than the exponential in softmax. A larger head does more matrix work per exponential.
-- **16-token blocks.** With an 8-bit KV cache and a head dimension of 256, one block is exactly one 4 KiB SSD page.
+- **128 query heads per KV head:** every KV load feeds more matrix multiply work, raising arithmetic intensity.
+- **Head dimension of 256:** matrix units have scaled faster than softmax exponential units, so a wider head amortizes each exponential over more matmul work.
+- **16-token blocks:** with an 8-bit KV cache and head dimension 256, one block is exactly one 4 KiB SSD page.
 
-The report measures the attention kernel alone, without the indexer and TopK. Relative to MSA, MSA2 reaches 3.98× the throughput in BF16 forward, 1.54× in BF16 backward, 4.48× in FP8 prefill, and 8.00× in FP8 decode.
+Measuring the attention kernel alone (excluding the indexer and TopK), MSA2 achieves 3.98× the throughput of MSA in BF16 forward, 1.54× in BF16 backward, 4.48× in FP8 prefill, and 8.00× in FP8 decode.
 
 <KernelBenchViz client:visible lang="en" />
 
-## Other architecture details
+## Architecture details
 
-**MoE.** M4 has 68 layers. The first four use a dense FFN. The others use 384 routed experts with top-4 routing, plus one shared expert. Visual tokens look alike and tend to pick the same experts. For them M4 turns the choice around. Inside a run of visual tokens, each expert picks its own top tokens. This caps the visual load of every expert.
+**MoE.** M4 has 68 layers: the first four use a dense FFN, and the remaining 64 use 384 routed experts (top-4 per token) plus one shared expert. Because visual tokens are highly similar and tend to overload the same experts, M4 reverses routing over contiguous runs of visual tokens: each expert picks its own top-scoring tokens, capping visual load per expert.
 
-**Vision.** A ViT of about 631M parameters encodes images and video. Two frames of 14 × 14 pixels form one input patch. Four neighboring outputs are then merged into one token. An image needs 4× fewer tokens, and a pair of video frames 8× fewer.
+**Vision.** A ViT of about 631M parameters encodes images and video. Two frames of 14 × 14 pixels form one input patch, and neighboring 2 × 2 outputs are merged into a single token, cutting token counts by 4× for images and 8× for video frame pairs.
 
-**Quantization.** M4 uses quantization-aware training (QAT) from the 1M-context stage on. Training, RL rollouts and serving share one quantization scheme. Routed experts use block-scaled FP4. Attention uses FP8.
+**Quantization.** M4 applies quantization-aware training (QAT) starting from the 1M-context stage. Training forward, RL rollouts, and serving share one quantization scheme: block-scaled FP4 for routed experts and FP8 for attention, eliminating train-serve numerical drift.
 
 <PrecisionMapViz client:visible lang="en" />
 
-**Draft model.** M4 first trains with one MTP module. It is later replaced by a five-layer dense DSpark draft model for speculative decoding. [DFlash to DSpark in SGLang](https://yichizhang.dev/AI-Infra-Visualized/en/lessons/dspark-speculative-decoding/) explains how such a draft model works.
+**Draft model.** Early training attaches an MTP module, which is later replaced by a five-layer dense DSpark draft model for speculative decoding. See [DFlash to DSpark in SGLang](https://yichizhang.dev/AI-Infra-Visualized/en/lessons/dspark-speculative-decoding/) for how this draft architecture works.
 
-**Optimizer.** M4 trains its matrix parameters with Muon. Muon orthogonalizes each update, so every direction of a weight matrix moves by a similar amount. Embeddings, the LM head and the ViT stay on AdamW. In a few early and late layers the usual orthogonalization left very small singular values almost untouched. MiniMax wrote its own 10-step Newton–Schulz schedule to lift them.
+**Optimizer.** Matrix weights are trained with Muon, which orthogonalizes each gradient update so every direction of a weight matrix moves at a similar scale. Embeddings, the LM head, and the ViT stay on AdamW. Because standard orthogonalization barely moved very small singular values in a few early and late layers, MiniMax wrote a custom 10-step Newton–Schulz schedule to lift them.
 
 ## Inference
 
-The report describes MiniMax's own inference stack. Its examples run on two Chinese supernodes, the Zhenwu M890 and the Ascend 950DT.
+The report presents MiniMax's own inference stack, benchmarked on two Chinese supernodes: Zhenwu M890 and Ascend 950DT.
 
 ### MFlashKV
 
-Sparse attention reads 2,048 tokens per step, but which tokens changes from step to step. The whole KV history has to stay available. MFlashKV keeps the complete history on SSD. HBM holds the compressed index, the pinned first and local blocks, and a cache of KV blocks.
+Sparse attention reads only 2,048 tokens per step, but the selected positions shift every step, so the full KV history must stay accessible. MFlashKV stores the complete KV history on SSD while keeping only the compressed index, pinned first and local blocks, and a hot KV block cache in HBM.
 
-The lookahead is what keeps latency flat. The blocks of layer n are known two layers ahead, so the SSD reads run during the layers in between. The GPU submits the reads and later checks their completion. No CPU work is needed per read.
+Lookahead keeps SSD latency off the critical path. Because layer n's block IDs are known two layers ahead, SSD reads run during the two intervening layers. The GPU submits the reads and validates their completion directly, with zero CPU involvement per read.
 
 <FlashKvViz client:visible lang="en" />
 
-### Kernel optimizations on supernodes
+### Supernode kernel optimizations
 
-Three optimizations target these machines, where the links between devices are very fast.
+Three kernel optimizations exploit the high-bandwidth interconnects of these supernodes:
 
-- **Speculative online softmax.** TopK returns blocks in descending indexer score, so the first block almost always holds the largest attention score. The kernel assumes the running maximum will not change and skips the rescaling for each block. If the assumption fails, it falls back to the normal update. The MSA2 kernel gets about 10% faster.
-- **Standalone indexer.** With such fast links, overlapping the indexer with communication gains little. The indexer moves to its own group of devices and runs in parallel with the main model. Latency drops by about 10%, at a cost of less than 2% of throughput.
-- **Fused GEMMs.** In small-batch decoding, RMSNorm, RoPE, FP8 quantization and the KV-cache write are fused into the QK GEMM. The output GEMM is fused with the reduce-scatter after it. End-to-end latency drops by about 8%.
+- **Speculative online softmax:** TopK returns blocks in descending indexer score, so the first block almost always contains the largest attention score. The kernel assumes the running maximum will not change and skips per-block rescaling, falling back to the normal update if a later block exceeds it. This speeds up the MSA2 kernel by about 10%.
+- **Standalone indexer:** With fast interconnects, hiding the indexer inside communication gaps yields little gain. Moving the indexer onto its own dedicated device group lets it run in parallel with the main model, cutting latency by about 10% at under 2% throughput cost.
+- **Fused GEMMs:** For small-batch decoding, RMSNorm, RoPE, FP8 quantization, and the KV-cache write are fused into the QK GEMM, while the output GEMM is fused with the following reduce-scatter, reducing end-to-end latency by about 8%.
 
-### Attention–FFN disaggregation
+### Attention–FFN disaggregation (AFD)
 
-Attention and MoE are efficient at different batch sizes. Attention is already efficient at a small batch. An expert is not. Each token goes to only 4 of the 384 routed experts, so an expert sees few tokens per step and spends most of its time reading its own weights.
+Attention and MoE peak at different batch sizes: attention already runs efficiently at small batches, whereas MoE experts do not. Each token activates only 4 of 384 routed experts, so at small batches each expert receives few tokens and spends most of its time loading its own weights.
 
-Attention–FFN disaggregation (AFD) puts the two on separate GPU pools. Several attention ranks send their small micro-batches to one FFN group of 16 ranks. The experts see more tokens per step, and the batch of each attention rank stays the same.
+Attention–FFN disaggregation (AFD) splits the two onto separate GPU pools. Multiple attention ranks feed their small micro-batches into one 16-rank FFN group, raising the token count per expert without enlarging any attention rank's batch.
 
 <AfdViz client:visible lang="en" />
 
-The gain has a limit. Sending the results back, the combine step, becomes the bottleneck before the experts are saturated. M4 sends these results as INT8, which halves the traffic. The report settles on FFN groups of 16 ranks, because a wider group does not raise the useful token count per expert.
+Scaling stops once the combine step that returns expert outputs saturates before the experts do. M4 compresses combine payloads to INT8, halving communication traffic, and fixes FFN groups at 16 ranks because wider groups no longer increase useful tokens per expert.
 
 ### Power wall
 
-After these optimizations the accelerators are busy all the time. In long prefill runs they reach their power limit before their compute limit. The hardware then lowers its clock frequency.
+With these optimizations in place, accelerators run near full utilization. During long-context prefill, chips hit their power ceiling before their compute ceiling and automatically throttle clock frequency.
 
-The frequency is shared state. A power-hungry kernel leaves a low frequency behind, and the kernels after it run slower. In one ablation the report replaced the projections with lower-power placeholders of the same duration. The unchanged kernels after them became about 10% faster.
+Clock frequency is shared state across kernels: a power-hungry kernel lowers the clock, slowing down every kernel that runs after it. In an ablation where high-power projections were replaced by lower-power placeholders of the same duration, the unchanged downstream kernels ran about 10% faster.
 
-So MiniMax tunes some kernels for energy instead of speed. Lowering the memory traffic of the attention output projection cut multi-layer prefill latency by nearly 6%. More than half of that came from the kernels after it. Limiting the active compute to stay under the power limit was worse. The limited kernels became 60–150% slower.
+MiniMax therefore tunes selected kernels for energy rather than raw speed. Reducing memory traffic in the attention output projection cut multi-layer prefill latency by nearly 6%, with more than half of that gain coming from higher clocks on the kernels after it. Restricting compute directly to stay under the power cap fared far worse, slowing the restricted kernels by 60–150%.
 
 <PowerWallViz client:visible lang="en" />
 
 ### Fast MegaEngine
 
-AFD is for throughput. Agents also need fast single requests. Fast MegaEngine targets small batches.
+AFD targets throughput, while agent workloads also demand fast single-request latency. Fast MegaEngine is built for small-batch decoding.
 
-It uses eight-way tensor parallelism. Each layer is two persistent kernels per GPU, one for the attention side and one for the MoE side. The 136 kernels of a 68-layer step form one chain, and no step synchronizes with the host. The all-reduce of tensor parallelism runs inside the kernels.
+It uses eight-way tensor parallelism (TP8) with two persistent kernels per layer per GPU: one for the attention side and one for the MoE side. All 136 kernels across 68 layers execute as one unbroken chain with zero host synchronization, and TP all-reduce runs inside the kernels.
 
-One of the eight GPUs serves only the Index Branch. It holds the index cache of all 68 layers and runs one layer ahead of the others. When the other seven GPUs start a layer, the block IDs are already there.
+One of the eight GPUs runs only the Index Branch. It holds the index cache for all 68 layers and stays one layer ahead of the other seven GPUs, so block IDs are already in place when Ranks 1–7 start layer n + 1 and prefetch KV.
 
 <MegaEngineViz client:visible lang="en" />
 
-For serving, the report gives one headline number. On the Ascend 950DT, M4 reaches 1,589 tokens/s per chip at 100 tokens/s per user.
+On serving throughput, M4 reaches 1,589 tokens/s per Ascend 950DT chip while maintaining 100 tokens/s per user.
 
 ## Training
 
-Pre-training uses a 24K context, with sparse attention from the start. Mid-training has three stages. The first extends the context to 192K and adds agent trajectories. The second extends it to 1M. The third is supervised fine-tuning (SFT) on trajectory data. Mid-training takes 20% of the pre-training compute, and RL takes 21%.
+Pre-training runs at 24K context with sparse attention enabled from the start. Mid-training proceeds in three stages: extending context to 192K with agent trajectories, extending to 1M, and running SFT on trajectory data. Mid-training accounts for 20% of pre-training compute, and RL accounts for 21%.
 
 <TrainStagesViz client:visible lang="en" />
 
-The training infrastructure is mostly about balance, because one slow rank holds up all the others. Hot experts are replicated for each micro-batch. Image loads are balanced in three tiers. MagiSparse, a context-parallel framework, is built for the two branches of MSA2.
+The training stack focuses on preventing stragglers, since a single slow rank stalls every synchronized step. Hot experts are replicated dynamically per micro-batch, image loads are balanced across three tiers, and a dedicated context-parallel framework (MagiSparse) handles both branches of MSA2.
 
 ## Post-training
 
-Post-training has three parts.
+Post-training consists of three parts:
 
-**MSynth** builds RL tasks automatically. A task has a query, an isolated environment, and a hidden verifier. Every task goes through a loop of three separate agents. An Author writes tests and traps. Solvers attempt the task without seeing the verifier. A Reviewer audits each attempt. The loop removes verifiers that reject correct solutions or accept shortcuts.
+**MSynth** synthesizes RL tasks automatically. Each task pairs a prompt, an isolated environment, and a hidden verifier, audited by a three-agent loop: an Author writes tests and edge-case traps, Solvers attempt the task without seeing the verifier, and a Reviewer inspects each attempt. The loop filters out verifiers that reject valid solutions or accept shortcuts.
 
-**Scale out, then scale in.** 28 expert models are trained with RL in parallel, each on one domain. Multi-teacher on-policy distillation (MOPD) then merges them into one model.
+**Scale out, then scale in.** 28 domain-specialist expert models are trained in parallel with RL across clusters, then merged into one model through multi-teacher on-policy distillation (MOPD).
 
 <ScaleOutInViz client:visible lang="en" />
 
-**Forge** is the infrastructure that runs all this. Rollout and training share one pool of accelerators. In RL the system knows the state of every session, so it can predict the load. Forge switches instances between prefill and decode ahead of time, in 5–10 s. Compared with a fixed split, this raises rollout throughput by 51%. Trajectories predicted to run long are routed early to Fast MegaEngine.
+**Forge** is the underlying infrastructure, sharing one accelerator pool between rollout and training. Because the system tracks every RL session's state, it predicts load shifts ahead of time and switches instances between prefill and decode in 5–10 s, raising rollout throughput by 51% over a fixed split. Trajectories predicted to run long are routed early to Fast MegaEngine.
 
-In MOPD, one instance serves several experts in turn. The experts are fine-tuned from the same base model, so Forge stores only compressed weight deltas, at 1–10% of a full checkpoint. Switching an expert takes under 10 s.
+During MOPD, one instance serves multiple experts in turn. Because all experts are fine-tuned from the same base model, Forge stores only compressed weight deltas (1–10% of a full checkpoint) and switches experts in under 10 s.
 
 ## Results
 
-The report compares M4 with three open-weight models and four proprietary ones. Among the open-weight models M4 leads on most benchmarks. Kimi K3.1 Pro is ahead on Terminal Bench 4.1, PMPP-Hard and GDPx.
+The report compares M4 against three open-weight models and four proprietary models. Among open-weight models, M4 leads on most benchmarks, while Kimi K3.1 Pro leads on Terminal Bench 4.1, PMPP-Hard, and GDPx.
 
-The gap to the proprietary models remains, and the report says so. On FrontierCode-AA 2.0, M4 scores 33.0 and Fable 5.2 scores 48.8. All of these numbers are reported by MiniMax.
+A gap to top proprietary models remains: on FrontierCode-AA 2.0, M4 scores 33.0 versus 48.8 for Fable 5.2. (All figures are self-reported by MiniMax.)
 
 <ResultsViz client:visible lang="en" />
 
-The report lists other limits too. The merged model does not always match the best expert in score or token efficiency. Computer use is often slower than a person doing the same task by hand.
+The report notes two additional limits: the merged model does not always match the strongest single expert in score or token efficiency, and computer-use tasks often take longer than a human working by hand.
 
 ## M4 and SGLang
 
-As of December 4, 2026, the M4 weights are not released. The repository holds the report, and its README says the weights will follow. SGLang supports the MiniMax models up to M3.1 and ships sparse attention kernels for them. It does not support M4 yet.
+As of December 4, 2026, M4's weights have not been released. The repository contains the technical report, and its README notes that weights will follow. SGLang currently supports MiniMax models up to M3.1 with built-in sparse attention kernels, and does not yet support M4.

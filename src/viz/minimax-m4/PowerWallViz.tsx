@@ -1,14 +1,11 @@
 import { useState } from "react";
 import type { Locale } from "../../lib/i18n";
-import { Box, C, Seg, Stage } from "./parts";
+import { C, Seg, Stage, tone } from "./parts";
 import { POWER } from "./strings";
 import "./styles.css";
 
 /* 时钟频率是整条流水线共享的状态。两层 prefill,每层四个 kernel:QKV proj → MSA2 → O proj → MoE。
-   三档的方块宽度和频率高低都是示意,只保留 report 描述的方向和量级:
-   base   = projection 从第一层起就被限频,MSA2 / MoE 逐层变慢;
-   energy = projection 降能耗后,后面的 kernel 频率回升(总宽 −6%,其中一半以上来自后面的 kernel);
-   restrict = 限制资源使 projection 自己慢约一倍(report:60–150%),整体更慢。 */
+   切换模式时,每个 kernel 方块的位移/宽度与顶部红线时钟频率平滑过渡,并用阴影区间标出相对基线的耗时变化。 */
 
 type Mode = "base" | "energy" | "restrict";
 
@@ -24,7 +21,7 @@ const MODES: Record<Mode, { widths: number[]; freq: number[] }> = {
     freq: [FREQ.midLow, FREQ.boost, FREQ.midLow, FREQ.boost, FREQ.midLow, FREQ.high, FREQ.midLow, FREQ.high],
   },
   restrict: {
-    widths: [120, 86, 120, 96, 120, 86, 120, 96],
+    widths: [110, 84, 110, 94, 110, 84, 110, 94],
     freq: [FREQ.boost, FREQ.boost, FREQ.boost, FREQ.boost, FREQ.boost, FREQ.boost, FREQ.boost, FREQ.boost],
   },
 };
@@ -42,11 +39,18 @@ export default function PowerWallViz({ lang = "zh" }: { lang?: Locale }) {
   const names = [POWER.qkv[lang], POWER.attn[lang], POWER.out[lang], POWER.moe[lang]];
   const colors = [C.muted, C.main, C.muted, C.moe];
   const starts = widths.map((_, i) => X0 + widths.slice(0, i).reduce((sum, width) => sum + width, 0) * SCALE);
-  const line = widths
-    .map((width, i) => `${starts[i]},${freq[i]} ${(starts[i] ?? 0) + width * SCALE},${freq[i]}`)
+  const pathD = widths
+    .map((width, i) => {
+      const sx = starts[i] ?? X0;
+      const ex = sx + width * SCALE;
+      const fy = freq[i] ?? FREQ.boost;
+      return `${i === 0 ? "M" : "L"}${sx.toFixed(1)} ${fy} L${ex.toFixed(1)} ${fy}`;
+    })
     .join(" ");
   const end = X0 + widths.reduce((sum, width) => sum + width, 0) * SCALE;
   const note = mode === "energy" ? POWER.noteEnergy[lang] : mode === "restrict" ? POWER.noteRestrict[lang] : "";
+  const deltaX = Math.min(end, BASE_END);
+  const deltaW = Math.abs(end - BASE_END);
 
   return (
     <Stage title={POWER.title[lang]} subtitle={POWER.subtitle[lang]}>
@@ -63,7 +67,7 @@ export default function PowerWallViz({ lang = "zh" }: { lang?: Locale }) {
         />
       </div>
       <div className="m4-scroll">
-        <svg viewBox={`0 0 ${W} 198`} role="img" aria-label={POWER.title[lang]}>
+        <svg viewBox={`0 0 ${W} 202`} role="img" aria-label={POWER.title[lang]}>
           <text className="m4-lane" x={12} y={20}>
             {POWER.freq[lang]}
           </text>
@@ -74,29 +78,55 @@ export default function PowerWallViz({ lang = "zh" }: { lang?: Locale }) {
             {POWER.low[lang]}
           </text>
           <line className="m4-guide" x1={X0} x2={W - 12} y1={FREQ.boost} y2={FREQ.boost} />
-          <line className="m4-guide" x1={BASE_END} x2={BASE_END} y1={FREQ.boost - 8} y2={BOX_Y + BOX_H + 22} />
-          <polyline className="m4-freq" points={line} />
-          {widths.map((width, i) => (
-            <Box
-              key={i}
-              x={(starts[i] ?? 0) + 1}
+
+          {/* 基线耗时竖线与差值高亮带 */}
+          <line className="m4-guide" x1={BASE_END} x2={BASE_END} y1={FREQ.boost - 12} y2={BOX_Y + BOX_H + 22} />
+          <text className="m4-muted" x={BASE_END} y={FREQ.boost - 16} textAnchor="middle">
+            {POWER.baseline[lang]}
+          </text>
+          {mode !== "base" && deltaW > 1 && (
+            <rect
+              className={`m4-delta-band ${mode === "energy" ? "is-good" : "is-bad"}`}
+              x={deltaX}
               y={BOX_Y}
-              w={width * SCALE - 2}
-              h={BOX_H}
-              label={names[i % 4] ?? ""}
-              color={colors[i % 4] ?? C.muted}
+              width={deltaW}
+              height={BOX_H}
+              rx={5}
             />
-          ))}
+          )}
+
+          {/* 平滑形变的时钟频率曲线 */}
+          <path className="m4-freq" d={pathD} />
+
+          {/* 平滑位移与缩放的 8 个 kernel 方块 */}
+          {widths.map((width, i) => {
+            const boxW = width * SCALE - 2;
+            const sx = (starts[i] ?? X0) + 1;
+            const isProj = i % 2 === 0;
+            return (
+              <g
+                key={i}
+                className={`m4-box m4-move${mode !== "base" && isProj ? " is-on" : ""}`}
+                style={{ ...tone(colors[i % 4] ?? C.muted), transform: `translateX(${sx}px)` }}
+              >
+                <rect x={0} y={BOX_Y} width={boxW} height={BOX_H} rx={6} />
+                <text x={boxW / 2} y={BOX_Y + BOX_H / 2 + 4} textAnchor="middle" className="m4-strong">
+                  {names[i % 4] ?? ""}
+                </text>
+              </g>
+            );
+          })}
+
           {[0, 1].map((layer) => {
             const from = starts[layer * 4] ?? X0;
             const to = layer === 0 ? (starts[4] ?? X0) : end;
             return (
-              <text key={layer} className="m4-muted" x={(from + to) / 2} y={BOX_Y + BOX_H + 16} textAnchor="middle">
-                {POWER.layer[lang]} {layer + 1} {POWER.layerTail[lang]}
+              <text key={layer} className="m4-muted" x={(from + to) / 2} y={BOX_Y + BOX_H + 18} textAnchor="middle">
+                {`${POWER.layer[lang]} ${layer + 1}${POWER.layerTail[lang] ? ` ${POWER.layerTail[lang]}` : ""}`}
               </text>
             );
           })}
-          <text className="m4-strong" x={X0} y={186}>
+          <text className={mode === "energy" ? "m4-good" : mode === "restrict" ? "m4-warn" : "m4-strong"} x={X0} y={190}>
             {note}
           </text>
         </svg>

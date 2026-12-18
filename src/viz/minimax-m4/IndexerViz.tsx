@@ -28,16 +28,18 @@ const W = 780;
 const X0 = 22;
 const BLOCK_W = 80;
 const PITCH = 94;
-const BAR_BASE = 172;
+const BAR_BASE = 186;
 const BAR_MAX = 56;
 const TOTAL = INDEXER_STEPS.length - 1;
 
 const blockX = (block: number) => X0 + block * PITCH;
-const shown = (visible: boolean) => `m4-fade${visible ? "" : " is-hidden"}`;
 
 export default function IndexerViz({ lang = "zh" }: { lang?: Locale }) {
   const player = useSimPlayer(TOTAL, 0.6);
   const { t } = player;
+
+  const rowCls = (step: number) =>
+    `m4-fade${t < step ? " is-hidden" : t > step ? " is-dim" : ""}`;
 
   return (
     <VizStage
@@ -63,66 +65,103 @@ export default function IndexerViz({ lang = "zh" }: { lang?: Locale }) {
       }
     >
       <div className="m4-scroll">
-        <svg viewBox={`0 0 ${W} 246`} role="img" aria-label={INDEXER.title[lang]}>
-          <text className="m4-lane" x={X0} y={14}>
-            {INDEXER.rowKeys[lang]}
-          </text>
-          {WINDOW_SCORES.map((_, block) =>
-            Array.from({ length: 16 }, (_, i) => (
-              <rect key={`${block}-${i}`} className="m4-key" x={blockX(block) + i * 5} y={22} width={4.2} height={14} rx={1} />
-            )),
-          )}
-
-          <g className={shown(t >= 1)}>
-            <text className="m4-lane" x={X0} y={58}>
-              {INDEXER.rowPooled[lang]}
+        <svg viewBox={`0 0 ${W} 262`} role="img" aria-label={INDEXER.title[lang]}>
+          {/* Step 0: 原始 16 index keys per block */}
+          <g className={rowCls(0)}>
+            <text className="m4-lane" x={X0} y={14}>
+              {INDEXER.rowKeys[lang]}
             </text>
             {WINDOW_SCORES.map((_, block) =>
-              Array.from({ length: 4 }, (_, i) => (
-                <rect key={`${block}-${i}`} className="m4-key" x={blockX(block) + i * 20} y={66} width={18.6} height={14} rx={2} />
+              Array.from({ length: 16 }, (_, i) => (
+                <rect key={`${block}-${i}`} className="m4-key" x={blockX(block) + i * 5} y={22} width={4.2} height={14} rx={1} />
               )),
             )}
           </g>
 
-          <g className={shown(t >= 2)}>
-            <text className="m4-lane" x={X0} y={102}>
+          {/* Step 1: 4 → 1 pooling funnels + compressed keys */}
+          <g className={rowCls(1)}>
+            {WINDOW_SCORES.map((_, block) =>
+              Array.from({ length: 4 }, (_, g) => {
+                const leftX = blockX(block) + g * 20 + 2;
+                const rightX = blockX(block) + g * 20 + 17;
+                const midX = blockX(block) + g * 20 + 9.3;
+                return (
+                  <path
+                    key={`pool-${block}-${g}`}
+                    className="m4-pool-line"
+                    d={`M${leftX} 38 L${midX} 54 M${rightX} 38 L${midX} 54`}
+                  />
+                );
+              }),
+            )}
+            <text className="m4-lane" x={X0} y={66}>
+              {INDEXER.rowPooled[lang]}
+            </text>
+            {WINDOW_SCORES.map((_, block) =>
+              Array.from({ length: 4 }, (_, i) => (
+                <rect key={`${block}-${i}`} className="m4-key" x={blockX(block) + i * 20} y={74} width={18.6} height={14} rx={2} />
+              )),
+            )}
+          </g>
+
+          {/* Step 2: Score per window (bars grow smoothly from BAR_BASE) */}
+          <g className={rowCls(2)}>
+            <text className="m4-lane" x={X0} y={114}>
               {INDEXER.rowScore[lang]}
             </text>
             <line className="m4-guide" x1={X0} x2={W - X0} y1={BAR_BASE} y2={BAR_BASE} />
             {WINDOW_SCORES.map((scores, block) => {
               const max = Math.max(...scores);
-              return scores.map((score, i) => (
-                <g key={`${block}-${i}`}>
-                  <rect
-                    className={`m4-win${score === max ? " is-max" : ""}`}
-                    x={blockX(block) + i * 20 + 3}
-                    y={BAR_BASE - score * BAR_MAX}
-                    width={12.6}
-                    height={score * BAR_MAX}
-                    rx={2}
-                  />
-                  {score === max && (
-                    <text className="m4-muted m4-num" x={blockX(block) + i * 20 + 9.3} y={BAR_BASE - score * BAR_MAX - 4} textAnchor="middle">
-                      {score.toFixed(2)}
-                    </text>
-                  )}
-                </g>
-              ));
+              return scores.map((score, i) => {
+                const barH = t >= 2 ? score * BAR_MAX : 0;
+                const barY = BAR_BASE - barH;
+                const isMax = score === max;
+                return (
+                  <g key={`${block}-${i}`}>
+                    <rect
+                      className={`m4-win${isMax ? " is-max" : ""}`}
+                      x={blockX(block) + i * 20 + 3}
+                      y={barY}
+                      width={12.6}
+                      height={barH}
+                      rx={2}
+                    />
+                    {isMax && (
+                      <text className="m4-muted m4-num" x={blockX(block) + i * 20 + 9.3} y={BAR_BASE - score * BAR_MAX - 5} textAnchor="middle">
+                        {score.toFixed(2)}
+                      </text>
+                    )}
+                  </g>
+                );
+              });
             })}
           </g>
 
-          <g className={shown(t >= 3)}>
-            <text className="m4-lane" x={X0} y={194}>
+          {/* Step 3: Top-k selection + vertical drop connectors for winning blocks */}
+          <g className={rowCls(3)}>
+            <text className="m4-lane" x={X0} y={208}>
               {INDEXER.rowSelect[lang]}
             </text>
             {WINDOW_SCORES.map((_, block) => {
               const always = block === FIRST || block === LOCAL;
-              const state = always ? " is-always" : TOP.includes(block) ? " is-top" : "";
+              const isTop = TOP.includes(block);
+              const state = always ? " is-always" : isTop ? " is-top" : "";
               return (
                 <g key={block}>
-                  <rect className={`m4-pick${state}`} x={blockX(block)} y={202} width={BLOCK_W - 1.4} height={20} rx={4} />
+                  {(always || isTop) && (
+                    <line
+                      x1={blockX(block) + BLOCK_W / 2}
+                      y1={BAR_BASE + 2}
+                      x2={blockX(block) + BLOCK_W / 2}
+                      y2={215}
+                      stroke={always ? "var(--series-4)" : "var(--series-2)"}
+                      strokeWidth={1.4}
+                      strokeDasharray="3 2"
+                    />
+                  )}
+                  <rect className={`m4-pick${state}`} x={blockX(block)} y={216} width={BLOCK_W - 1.4} height={20} rx={4} />
                   {always && (
-                    <text className="m4-muted" x={blockX(block) + BLOCK_W / 2} y={238} textAnchor="middle">
+                    <text className="m4-muted" x={blockX(block) + BLOCK_W / 2} y={252} textAnchor="middle">
                       {block === FIRST ? INDEXER.first[lang] : INDEXER.local[lang]}
                     </text>
                   )}
@@ -132,7 +171,9 @@ export default function IndexerViz({ lang = "zh" }: { lang?: Locale }) {
           </g>
         </svg>
       </div>
-      <div className="m4-step-desc">{INDEXER_STEPS[t]?.[lang]}</div>
+      <div className="m4-step-desc" key={t}>
+        {INDEXER_STEPS[t]?.[lang]}
+      </div>
     </VizStage>
   );
 }

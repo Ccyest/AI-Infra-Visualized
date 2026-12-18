@@ -18,6 +18,25 @@ const COLOR: Record<NodeId, string> = {
   draft: "var(--series-5)",
 };
 
+function FlowArrow({ accent = false }: { accent?: boolean }) {
+  return (
+    <span className="m4-arch-arrow" aria-hidden="true">
+      <svg width={26} height={14} viewBox="0 0 26 14">
+        <line
+          x1={2}
+          y1={7}
+          x2={19}
+          y2={7}
+          stroke={accent ? "var(--series-2)" : "var(--muted)"}
+          strokeWidth={1.6}
+          className="m4-flow-line"
+        />
+        <polygon points="24,7 17,3.5 17,10.5" fill={accent ? "var(--series-2)" : "var(--muted)"} />
+      </svg>
+    </span>
+  );
+}
+
 export default function ArchViz({ lang = "zh" }: { lang?: Locale }) {
   const [active, setActive] = useState<NodeId>("main");
 
@@ -31,11 +50,6 @@ export default function ArchViz({ lang = "zh" }: { lang?: Locale }) {
     >
       {ARCH.nodes[id].name[lang]}
     </button>
-  );
-  const arrow = (
-    <span className="m4-arch-arrow" aria-hidden="true">
-      →
-    </span>
   );
 
   return (
@@ -53,18 +67,22 @@ export default function ArchViz({ lang = "zh" }: { lang?: Locale }) {
           {node("text")}
           {node("vit")}
         </div>
-        {arrow}
+        <FlowArrow />
         <div className="m4-arch-stack">
           <span className="m4-arch-stack-label">{ARCH.layers[lang]}</span>
+          <span className="m4-arch-lookahead">{ARCH.lookaheadBadge[lang]}</span>
           {node("index")}
+          <FlowArrow accent />
           {node("main")}
-          {arrow}
+          <FlowArrow />
           {node("moe")}
         </div>
-        {arrow}
+        <FlowArrow />
         <div className="m4-arch-col">{node("draft")}</div>
       </div>
-      <div className="m4-step-desc">{ARCH.nodes[active].detail[lang]}</div>
+      <div className="m4-step-desc" key={active}>
+        {ARCH.nodes[active].detail[lang]}
+      </div>
     </Stage>
   );
 }

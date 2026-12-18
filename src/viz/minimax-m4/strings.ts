@@ -10,8 +10,12 @@ import type { Localized } from "../../lib/i18n";
 
 export const ARCH = {
   title: { zh: "M4 模型结构", en: "M4 model structure" },
-  subtitle: { zh: "点击模块查看参数", en: "Click a part to see its numbers" },
+  subtitle: {
+    zh: "68 层（前 4 层 dense + 后 64 层 MoE）· 共享 1D RoPE",
+    en: "68 layers (4 dense + 64 MoE) · shared 1D RoPE",
+  },
   layers: { zh: "× 68 层", en: "× 68 layers" },
+  lookaheadBadge: { zh: "n − 2 → n", en: "n − 2 → n" },
   stats: [
     { value: "2.74T", label: { zh: "总参数", en: "total parameters" } },
     { value: "66B", label: { zh: "每 token 激活参数", en: "active per token" } },
@@ -75,11 +79,12 @@ export const BLOCK = {
   modeLabel: { zh: "block 粒度", en: "Block granularity" },
   coarse: { zh: "MSA：大 block", en: "MSA: large blocks" },
   fine: { zh: "MSA2：小 block", en: "MSA2: small blocks" },
-  sceneLabel: { zh: "相关 token 的分布", en: "Where the relevant tokens are" },
+  sceneLabel: { zh: "相关 token 的分布", en: "Relevant token distribution" },
   scattered: { zh: "分散", en: "Scattered" },
   clustered: { zh: "集中", en: "Clustered" },
   read: { zh: "读取的 token", en: "Tokens read" },
   covered: { zh: "读到的相关 token", en: "Relevant tokens read" },
+  coverage: { zh: "覆盖率", en: "Coverage" },
   blocks: { zh: "选中的 block", en: "Blocks selected" },
   legendSelected: { zh: "选中的 block", en: "Selected block" },
   legendHit: { zh: "相关 token，已读到", en: "Relevant token, read" },
@@ -105,12 +110,13 @@ export const SHARED = {
   plain: { zh: "不带 RoPE 的 192 维", en: "192 dims without RoPE" },
   rotated: { zh: "旋转后", en: "rotated" },
   unused: { zh: "不用", en: "not used" },
+  cleanOut: { zh: "直接输出（无旋转）", en: "direct output (unrotated)" },
   inverse: { zh: "反向旋转", en: "inverse rotation" },
   rounding: {
     zh: "两次旋转之间以 BF16 / FP8 存储，舍入误差无法完全抵消",
     en: "Stored in BF16 / FP8 between the two rotations, so rounding errors do not cancel",
   },
-  noInverse: { zh: "不需要反向旋转", en: "No inverse rotation needed" },
+  noInverse: { zh: "无需反向旋转，无额外舍入误差", en: "No inverse rotation needed, no extra rounding error" },
 } satisfies Record<string, Localized>;
 
 /* ---------------- IndexerViz ---------------- */
@@ -129,25 +135,25 @@ export const INDEXER = {
   local: { zh: "邻近", en: "local" },
   legendTop: { zh: "按打分选中", en: "Selected by score" },
   legendAlways: { zh: "固定包含", en: "Always included" },
-  legendMax: { zh: "block 的打分（最大值）", en: "Block score (the maximum)" },
+  legendMax: { zh: "block 得分（最大值）", en: "Block score (maximum)" },
 } satisfies Record<string, Localized>;
 
 export const INDEXER_STEPS: Localized[] = [
   {
-    zh: "每个 token 都有一个独立的 128 维 index key，和 Main Branch 的 key 分开。",
-    en: "Each token has one index key of dimension 128. It is separate from the key of the Main Branch.",
+    zh: "每个 token 维护一个独立的 128 维 index key，与 Main Branch 的 key 分开存储。",
+    en: "Each token has an independent 128-d index key, stored separately from the Main Branch key.",
   },
   {
-    zh: "每 4 个相邻的 index key 按学到的权重压成 1 个，一个 16-token block 只留 4 个压缩 key。",
-    en: "Every four consecutive index keys are pooled into one with learned weights. A 16-token block keeps four compressed keys.",
+    zh: "每 4 个相邻 index key 按学到的权重压缩成 1 个，一个 16-token block 只保留 4 个压缩 key。",
+    en: "Every four consecutive index keys are pooled into one with learned weights, leaving four compressed keys per 16-token block.",
   },
   {
     zh: "16 个 index head 用点积给每个压缩 key 打分，block 得分取所有 head 和窗口的最大值，无需算 exp。",
-    en: "16 index heads score every compressed key by dot product. A block's score is the maximum over its heads and windows. No exponential is computed.",
+    en: "16 index heads score every compressed key by dot product; a block's score is the maximum over all heads and windows, with no exponential.",
   },
   {
-    zh: "选出得分最高的 k 个 block，Main Branch 的 128 个 query head 共用这份名单。序列首 block 和紧邻 query 的 block 固定保留。",
-    en: "The top-k blocks are selected. All 128 query heads of the Main Branch share this selection. The first block of the sequence and the blocks next to the query are always included.",
+    zh: "选出得分最高的 k 个 block，Main Branch 的 128 个 query head 共用同一组 block ID；首 block 和紧邻 query 的 block 固定保留。",
+    en: "The top-k blocks are selected and shared by all 128 Main Branch query heads; the first block and local blocks next to the query are always included.",
   },
 ];
 
@@ -166,9 +172,10 @@ export const LOOK = {
   select: { zh: "选 block", en: "Select" },
   fetch: { zh: "取 KV", en: "Fetch KV" },
   forLayer: { zh: "第 n 层用", en: "for layer n" },
+  saved: { zh: "省下关键路径延迟", en: "critical-path latency saved" },
   window: {
-    zh: "可用窗口：2 个 MoE block + 1 个 attention block",
-    en: "Window: two MoE blocks and one attention block",
+    zh: "可用并行窗口：2 个 MoE block + 1 个 attention block",
+    en: "Parallel window: two MoE blocks and one attention block",
   },
 } satisfies Record<string, Localized>;
 
@@ -194,7 +201,7 @@ export const PREC = {
   title: { zh: "各模块的数值精度", en: "Precision by module" },
   subtitle: {
     zh: "训练 forward、RL rollout 与线上推理共用同一套量化方案",
-    en: "Training forward, RL rollout and serving share one quantization scheme",
+    en: "Training forward, RL rollout, and serving share one quantization scheme",
   },
   filterLabel: { zh: "按精度筛选", en: "Filter by precision" },
   all: { zh: "全部", en: "All" },
@@ -221,8 +228,8 @@ export const PREC = {
 export const FLASH = {
   title: { zh: "MFlashKV 执行时间线", en: "MFlashKV execution timeline" },
   subtitle: {
-    zh: "示意图：方块宽度不代表真实耗时 · 橙色为 Index Branch，黄色为 I/O",
-    en: "Schematic: box widths are not real durations · orange is the Index Branch, yellow is I/O",
+    zh: "示意图：方块宽度不代表真实耗时 · 橙色为 Index Branch，黄色为 SSD I/O",
+    en: "Schematic: box widths are not real durations · orange is Index Branch, yellow is SSD I/O",
   },
   laneModel: { zh: "模型计算", en: "Model" },
   laneIndex: { zh: "Index Branch", en: "Index Branch" },
@@ -235,35 +242,37 @@ export const FLASH = {
   submit: { zh: "提交", en: "Submit" },
   reads: { zh: "SSD 读取进行中", en: "SSD reads in flight" },
   complete: { zh: "确认", en: "Complete" },
+  hitTag: { zh: "HBM 命中 ×2", en: "HBM hit ×2" },
+  missTag: { zh: "SSD → HBM ×4", en: "SSD → HBM ×4" },
   legendHit: { zh: "已在缓存里", en: "Already cached" },
-  legendReserved: { zh: "已预留", en: "Reserved" },
-  legendFilled: { zh: "数据就绪", en: "Data ready" },
+  legendReserved: { zh: "已预留槽位", en: "Reserved slot" },
+  legendFilled: { zh: "SSD 数据就绪", en: "SSD data ready" },
 } satisfies Record<string, Localized>;
 
 export const FLASH_STEPS: Localized[] = [
   {
     zh: "第 n − 2 层的 attention 算完，其输出直接送给 lookahead indexer。",
-    en: "Attention of layer n − 2 finishes. Its output is the input of the lookahead indexer.",
+    en: "Attention of layer n − 2 finishes, feeding its output directly to the lookahead indexer.",
   },
   {
-    zh: "Index Branch 挑出第 n 层要读的 block。planner 负责去重、查出已在 HBM 里的缓存，并为缺失的 block 预留槽位。",
-    en: "The Index Branch selects the blocks that layer n will read. The planner removes duplicates, finds the blocks already cached in HBM, and reserves slots for the missing ones.",
+    zh: "Index Branch 选出第 n 层要读的 block。planner 去重、识别已命中 HBM 的 2 个块，并为缺失的 4 个块预留槽位。",
+    en: "The Index Branch selects layer n's blocks. The planner deduplicates them, marks 2 HBM hits, and reserves 4 slots for misses.",
   },
   {
-    zh: "submission kernel 发出规划好的 SSD 读请求后立刻返回。",
-    en: "A submission kernel issues the planned SSD reads and returns at once.",
+    zh: "submission kernel 由 GPU 直接发出规划好的 SSD 读请求后立刻返回，全程无需 CPU 介入。",
+    en: "A GPU submission kernel issues the planned SSD reads and returns immediately with zero CPU involvement.",
   },
   {
-    zh: "模型继续算后面两层的同时，SSD 读取在后台跑，GPU 上不需要常驻轮询（polling）kernel。",
-    en: "The reads run while the model computes the following layers. No polling kernel stays resident on the GPU.",
+    zh: "模型继续计算中间两层的同时，4 个 KV block 在后台从 SSD 搬运，GPU 上不需要常驻轮询 kernel。",
+    en: "While the model computes the two intervening layers, 4 KV blocks stream from SSD with no resident GPU polling kernel.",
   },
   {
-    zh: "completion kernel 确认读取完成，让数据在预留槽位中正式生效。",
-    en: "A completion kernel validates the reads and makes the data visible in the reserved slots.",
+    zh: "completion kernel 确认读取完成，4 个块落入预留的 HBM 槽位并正式生效。",
+    en: "A completion kernel validates the reads, and all 4 blocks become visible in their reserved HBM slots.",
   },
   {
-    zh: "等选中的 block 全部就绪，第 n 层的 attention 才开算。读慢了只会让 attention 等一下，绝不改变既定的选择结果。",
-    en: "Attention of layer n starts once all selected blocks are ready. A late read makes attention wait. It never changes which blocks were selected.",
+    zh: "选中的全部 block 就绪后，第 n 层 attention 启动。若某次读取偏慢，attention 仅等待完成，不改变既定选块结果。",
+    en: "Layer n attention starts once all selected blocks are ready. A late read only delays attention; it never alters block selection.",
   },
 ];
 
@@ -273,15 +282,15 @@ export const AFD = {
   title: { zh: "Attention–FFN disaggregation", en: "Attention–FFN disaggregation" },
   subtitle: {
     zh: "b 为每个 attention rank 单个 micro-batch 的请求数 · 公式见报告 Eq. 20",
-    en: "b is the number of requests in one micro-batch of an attention rank · formula from Eq. 20 of the report",
+    en: "b is the number of requests per micro-batch on one attention rank · formula from Eq. 20",
   },
   ratioLabel: { zh: "每个 FFN group 对应的 attention rank 数", en: "Attention ranks per FFN group" },
   attnPool: { zh: "Attention pool", en: "Attention pool" },
   ffnGroup: { zh: "FFN group（EP16）", en: "FFN group (EP16)" },
-  dispatch: { zh: "dispatch", en: "dispatch" },
-  combine: { zh: "combine（INT8）", en: "combine (INT8)" },
+  dispatch: { zh: "dispatch（微批汇总）", en: "dispatch (micro-batch gather)" },
+  combine: { zh: "combine（INT8 流量减半）", en: "combine (INT8, half traffic)" },
   load: { zh: "每个 expert 每个 micro-batch 的平均 token 数", en: "Mean tokens per expert per micro-batch" },
-  same: { zh: "和 colocated EP16 相同", en: "same as colocated EP16" },
+  same: { zh: "与 colocated EP16 相同", en: "same as colocated EP16" },
 } satisfies Record<string, Localized>;
 
 /* ---------------- PowerWallViz ---------------- */
@@ -289,24 +298,25 @@ export const AFD = {
 export const POWER = {
   title: { zh: "Power wall 下的 kernel 耦合", en: "Kernel coupling under the power wall" },
   subtitle: {
-    zh: "示意图：两层 prefill · QKV 和 O 为 projection · 红线表示时钟频率，方块宽度表示耗时",
-    en: "Schematic: two prefill layers · QKV and O are the projections · the red line is clock frequency, box width is duration",
+    zh: "示意图：两层 prefill · QKV 和 O 为 projection · 红线为时钟频率，方块宽度为耗时",
+    en: "Schematic: two prefill layers · QKV and O are projections · red line is clock frequency, box width is duration",
   },
-  modeLabel: { zh: "projection 的做法", en: "How the projections run" },
+  modeLabel: { zh: "projection 的做法", en: "How projections run" },
   base: { zh: "按速度调优", en: "Tuned for speed" },
   energy: { zh: "按能耗调优", en: "Tuned for energy" },
   restrict: { zh: "限制计算资源", en: "Compute restricted" },
   freq: { zh: "时钟频率", en: "Clock frequency" },
   boost: { zh: "boost", en: "boost" },
   low: { zh: "降频", en: "throttled" },
+  baseline: { zh: "基线耗时", en: "baseline" },
   qkv: { zh: "QKV", en: "QKV" },
   attn: { zh: "MSA2", en: "MSA2" },
   out: { zh: "O", en: "O" },
   moe: { zh: "MoE", en: "MoE" },
   layer: { zh: "第", en: "Layer" },
   layerTail: { zh: "层", en: "" },
-  noteEnergy: { zh: "报告数据：多层 prefill 延迟降低近 6%", en: "Report: multi-layer prefill latency down by nearly 6%" },
-  noteRestrict: { zh: "报告数据：被限流的 kernel 变慢 60–150%", en: "Report: the restricted kernels get 60–150% slower" },
+  noteEnergy: { zh: "报告数据：多层 prefill 延迟降低近 6%（一半以上来自后续 kernel 回频）", en: "Report: multi-layer prefill latency down nearly 6% (over half from downstream clocks)" },
+  noteRestrict: { zh: "报告数据：被限流的 kernel 变慢 60–150%，整体延迟大幅上升", en: "Report: restricted kernels slow by 60–150%, raising total latency" },
 } satisfies Record<string, Localized>;
 
 /* ---------------- MegaEngineViz ---------------- */
@@ -315,7 +325,7 @@ export const MEGA = {
   title: { zh: "Fast MegaEngine 解码时间线", en: "Fast MegaEngine decoding timeline" },
   subtitle: {
     zh: "TP8 · 每层每卡 2 个 persistent kernel · 橙色为 Index Branch",
-    en: "TP8 · two persistent kernels per layer per GPU · orange is the Index Branch",
+    en: "TP8 · two persistent kernels per layer per GPU · orange is Index Branch",
   },
   rank0: { zh: "Rank 0（Index Branch）", en: "Rank 0 (Index Branch)" },
   ranks: { zh: "Rank 1–7（Main Branch）", en: "Ranks 1–7 (Main Branch)" },
@@ -329,20 +339,21 @@ export const MEGA = {
   experts: { zh: "Experts", en: "Experts" },
   ids: { zh: "block ID", en: "block IDs" },
   prefetch: { zh: "预取 KV", en: "prefetch KV" },
+  chain: { zh: "连续 persistent kernel 链 · 全程无 CPU 同步", en: "unbroken persistent-kernel chain · zero CPU sync" },
 } satisfies Record<string, Localized>;
 
 export const MEGA_STEPS: Localized[] = [
   {
-    zh: "第 n 层，attention 侧 kernel：Rank 1–7 算第 n 层的 Main Branch attention，Rank 0 同步为第 n + 1 层构建 index key。",
-    en: "Layer n, attention-side kernels. Ranks 1–7 run Main Branch attention for layer n. Rank 0 builds the index keys for layer n + 1.",
+    zh: "第 n 层 attention 侧：Rank 1–7 算第 n 层的 Main Branch attention，Rank 0 同步为第 n + 1 层构建 index key。",
+    en: "Layer n attention-side: Ranks 1–7 run layer n Main Branch attention while Rank 0 builds index keys for layer n + 1.",
   },
   {
-    zh: "第 n 层，MoE 侧 kernel：全员跑 expert；Rank 0 上没分到 routed expert 任务的 workgroup 顺手为第 n + 1 层选出前 128 个 block，并把 block ID 推给其他卡。",
-    en: "Layer n, MoE-side kernels. All ranks run experts. On rank 0, the workgroups without routed-expert work select the top 128 blocks for layer n + 1 and push the block IDs to the other ranks.",
+    zh: "第 n 层 MoE 侧：全员跑 expert；Rank 0 上空闲的 workgroup 顺手为第 n + 1 层选出前 128 个 block，并把 block ID 推给 Rank 1–7。",
+    en: "Layer n MoE-side: all ranks run experts; idle workgroups on Rank 0 select the top 128 blocks for layer n + 1 and push block IDs to Ranks 1–7.",
   },
   {
-    zh: "第 n + 1 层启动时，block ID 已经到位。Rank 1–7 一边做 normalize 和 projection，一边把选中的 2,048 个 token 预取进来。",
-    en: "Layer n + 1 starts. The block IDs are already there. Ranks 1–7 prefetch the 2,048 selected tokens while they normalize and project.",
+    zh: "第 n + 1 层启动时，block ID 已送达。Rank 1–7 一边做 normalize 和 projection，一边把选中的 2,048 个 token 预取进来。",
+    en: "Layer n + 1 starts with block IDs already on Ranks 1–7, which prefetch the 2,048 selected tokens alongside normalization and projection.",
   },
 ];
 
@@ -379,9 +390,11 @@ export const TRAIN = {
 
 export const SCALE = {
   title: { zh: "Scale out，再 scale in", en: "Scale out, then scale in" },
-  subtitle: { zh: "每个圆点代表一条 expert 训练线，共 28 条", en: "One dot is one expert track, 28 in total" },
+  subtitle: { zh: "每个圆点代表一条 expert 训练线，共 28 条", en: "Each dot represents one expert track, 28 in total" },
   sft: { zh: "SFT checkpoint", en: "SFT checkpoint" },
   experts: { zh: "28 个领域 expert", en: "28 domain experts" },
+  rl: { zh: "并行 RL（CISPO）", en: "Parallel RL (CISPO)" },
+  mopd: { zh: "MOPD 蒸馏", en: "MOPD distillation" },
   final: { zh: "M4", en: "M4" },
   domains: {
     zh: "Coding · Terminal Use and Agent · Computer Use · Design and Artifacts · Cybersecurity · Science · Finance · 其他",
@@ -395,16 +408,16 @@ export const SCALE_STEPS: Localized[] = [
     en: "SFT produces one cold-start checkpoint.",
   },
   {
-    zh: "Scale out：28 条 expert 训练线从该 checkpoint 分头出发，各攻一个领域，跨集群并行训练，RL 算法采用 CISPO。",
-    en: "Scale out. 28 expert tracks start from that checkpoint. Each trains on one domain, in parallel across clusters, with CISPO as the RL algorithm.",
+    zh: "Scale out：28 条 expert 训练线从该 checkpoint 分头出发，各攻一个领域，跨集群并行跑 CISPO RL。",
+    en: "Scale out: 28 expert tracks branch from that checkpoint, each training on one domain in parallel across clusters with CISPO RL.",
   },
   {
-    zh: "Scale in：student 自己生成轨迹，对应领域的 expert 对同样的 token 打分，两者 log 概率差经裁剪后作为训练信号。",
-    en: "Scale in. The student generates trajectories, and the expert of that domain scores the same tokens. The clipped gap between their log-probabilities is the training signal.",
+    zh: "Scale in：student 生成轨迹，对应领域 expert 给同一批 token 打分，两者裁剪后的 log 概率差作为蒸馏信号。",
+    en: "Scale in: the student generates trajectories, the domain expert scores the same tokens, and their clipped log-probability gap drives distillation.",
   },
   {
-    zh: "融合为单一模型：整体追平各领域 expert，部分领域甚至反超。但报告也坦言，它并非在所有场景下都能达到最强 expert 的分数和 token 效率。",
-    en: "One model. It matches the experts and passes them in several domains. The report also notes that it does not always reach the best expert's score and token efficiency.",
+    zh: "融合为单一模型：整体追平各领域 expert 并在部分领域反超，但并非在所有场景下都能达到最强 expert 的分数和 token 效率。",
+    en: "One unified model: it matches the experts and surpasses them in several domains, though not always matching the best single expert's score or token efficiency.",
   },
 ];
 
@@ -414,7 +427,7 @@ export const RESULTS = {
   title: { zh: "Benchmark 对比", en: "Benchmark comparison" },
   subtitle: {
     zh: "数据来自报告 Figure 1（MiniMax 自报）· 横轴不从 0 开始",
-    en: "Numbers from Figure 1 of the report, as reported by MiniMax · the axis does not start at zero",
+    en: "Numbers from Figure 1 of the report, self-reported by MiniMax · axis does not start at zero",
   },
   benchLabel: { zh: "选择 benchmark", en: "Choose a benchmark" },
   legendM4: { zh: "M4", en: "M4" },

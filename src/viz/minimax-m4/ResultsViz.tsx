@@ -7,7 +7,7 @@ import "./styles.css";
 
 /* report Figure 1(a) 的六个 benchmark。数值按原图柱顶标注逐个录入;
    Posttrain Bench v1.2 原图没有 GPT-6.2 Sol 的柱子。
-   Arena 类分数从 0 画看不出差别,所以用点图,横轴给出明确的起止刻度。 */
+   切换 benchmark 时,各模型的圆点、连线和数值标签沿横轴平滑滑移。 */
 
 type Kind = "m4" | "open" | "closed";
 
@@ -34,6 +34,7 @@ const BENCHMARKS: { name: string; values: (number | null)[]; min: number; max: n
 const W = 720;
 const LEFT = 176;
 const RIGHT = 64;
+const SPAN = W - LEFT - RIGHT;
 const TOP = 10;
 const ROW_H = 27;
 const AXIS_Y = TOP + MODELS.length * ROW_H + 6;
@@ -44,7 +45,7 @@ const STROKE: Record<Kind, string> = { m4: "var(--series-1)", open: "var(--ink-2
 export default function ResultsViz({ lang = "zh" }: { lang?: Locale }) {
   const [index, setIndex] = useState(0);
   const bench = BENCHMARKS[index] ?? BENCHMARKS[0]!;
-  const x = (value: number) => LEFT + ((value - bench.min) / (bench.max - bench.min)) * (W - LEFT - RIGHT);
+  const x = (value: number) => LEFT + ((value - bench.min) / (bench.max - bench.min)) * SPAN;
   const ticks = [bench.min, (bench.min + bench.max) / 2, bench.max];
 
   return (
@@ -85,8 +86,11 @@ export default function ResultsViz({ lang = "zh" }: { lang?: Locale }) {
             const value = bench.values[row];
             const cy = TOP + row * ROW_H + ROW_H / 2;
             const hero = model.kind === "m4";
+            const px = value == null ? LEFT : x(value);
+            const stemW = Math.max(0, px - LEFT);
             return (
-              <g key={model.name}>
+              <g key={model.name} className="m4-bench-row">
+                <rect className="m4-row-hl" x={4} y={TOP + row * ROW_H + 1} width={W - 8} height={ROW_H - 2} rx={5} />
                 <text className={`m4-row-name${hero ? " is-hero" : ""}`} x={LEFT - 14} y={cy + 4} textAnchor="end">
                   {model.name}
                 </text>
@@ -96,11 +100,21 @@ export default function ResultsViz({ lang = "zh" }: { lang?: Locale }) {
                   </text>
                 ) : (
                   <>
-                    <line x1={LEFT} x2={x(value)} y1={cy} y2={cy} stroke={STROKE[model.kind]} strokeWidth={hero ? 2.4 : 1.2} />
-                    <circle cx={x(value)} cy={cy} r={hero ? 7 : 5.5} fill={FILL[model.kind]} stroke={STROKE[model.kind]} strokeWidth={2} />
-                    <text className={`m4-bar-label${hero ? " is-hero" : ""}`} x={x(value) + 12} y={cy + 4}>
-                      {value.toFixed(bench.digits)}
-                    </text>
+                    <rect
+                      x={LEFT}
+                      y={cy - (hero ? 1.3 : 0.7)}
+                      width={stemW}
+                      height={hero ? 2.6 : 1.4}
+                      rx={1}
+                      fill={STROKE[model.kind]}
+                      style={{ transition: "width 0.42s cubic-bezier(0.22, 1, 0.36, 1)" }}
+                    />
+                    <g className="m4-move" style={{ transform: `translateX(${px}px)` }}>
+                      <circle cx={0} cy={cy} r={hero ? 7 : 5.5} fill={FILL[model.kind]} stroke={STROKE[model.kind]} strokeWidth={2} />
+                      <text className={`m4-bar-label${hero ? " is-hero" : ""}`} x={12} y={cy + 4}>
+                        {value.toFixed(bench.digits)}
+                      </text>
+                    </g>
                   </>
                 )}
               </g>

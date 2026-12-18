@@ -1,3 +1,4 @@
+import { useState } from "react";
 import Legend from "../../components/core/Legend";
 import type { Locale } from "../../lib/i18n";
 import { Stage } from "./parts";
@@ -5,7 +6,7 @@ import { KERNEL } from "./strings";
 import "./styles.css";
 
 /* report Figure 6:各家 sparse attention kernel 的相对吞吐(MSA = 1×)。
-   数值按原图柱顶标注逐个录入。 */
+   数值按原图柱顶标注逐个录入。支持悬停/点击单一方法高亮对比四组指标。 */
 
 const METHODS = [
   { name: "QSA", color: "var(--series-4)" },
@@ -34,6 +35,10 @@ const y = (value: number) => PLOT.top + (1 - value / Y_MAX) * (PLOT.height - PLO
 const groupX = (group: number) => PLOT.left + group * GROUP_W;
 
 export default function KernelBenchViz({ lang = "zh" }: { lang?: Locale }) {
+  const [focus, setFocus] = useState<string | null>(null);
+
+  const toggleFocus = (name: string) => setFocus((prev) => (prev === name ? null : name));
+
   return (
     <Stage
       title={KERNEL.title[lang]}
@@ -41,7 +46,7 @@ export default function KernelBenchViz({ lang = "zh" }: { lang?: Locale }) {
       footer={<Legend items={METHODS.map((method) => ({ label: method.name, swatch: { background: method.color } }))} />}
     >
       <div className="m4-chart" style={{ maxWidth: 760, margin: "0 auto" }}>
-        <svg viewBox={`0 0 ${PLOT.width} ${PLOT.height}`} role="img" aria-label={KERNEL.title[lang]}>
+        <svg viewBox={`0 0 ${PLOT.width} ${PLOT.height}`} role="img" aria-label={KERNEL.title[lang]} onMouseLeave={() => setFocus(null)}>
           <g className="m4-axes">
             {Y_TICKS.map((tick) => (
               <g key={tick}>
@@ -71,8 +76,14 @@ export default function KernelBenchViz({ lang = "zh" }: { lang?: Locale }) {
               if (!method) return null;
               const x = groupX(g) + (GROUP_W - BARS_W) / 2 + m * (BAR_W + BAR_GAP);
               const hero = method.name === "MSA2";
+              const dimmed = focus !== null && focus !== method.name;
               return (
-                <g key={`${group.key}-${method.name}`}>
+                <g
+                  key={`${group.key}-${method.name}`}
+                  className={`m4-bar-group${dimmed ? " is-dim" : ""}`}
+                  onMouseEnter={() => setFocus(method.name)}
+                  onClick={() => toggleFocus(method.name)}
+                >
                   <rect x={x} y={y(value)} width={BAR_W} height={y(0) - y(value)} rx={3} fill={method.color}>
                     <title>{`${method.name} · ${KERNEL[group.key][lang]}: ${value}×`}</title>
                   </rect>

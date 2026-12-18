@@ -33,7 +33,7 @@ const MODES = {
 type Scene = keyof typeof SCENES;
 type Mode = keyof typeof MODES;
 
-function selectBlocks(relevant: readonly number[], size: number, k: number): Set<number> {
+function selectBlocks(relevant: readonly number[], size: number, k: number): { selected: Set<number>; counts: Map<number, number> } {
   const counts = new Map<number, number>();
   for (const token of relevant) {
     const block = Math.floor(token / size);
@@ -42,7 +42,7 @@ function selectBlocks(relevant: readonly number[], size: number, k: number): Set
   const ranked = Array.from({ length: TOKENS / size }, (_, block) => block).sort(
     (a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a - b,
   );
-  return new Set(ranked.slice(0, k));
+  return { selected: new Set(ranked.slice(0, k)), counts };
 }
 
 const tokenX = (token: number) => PAD + (token % COLS) * CELL;
@@ -53,9 +53,10 @@ export default function BlockSelectViz({ lang = "zh" }: { lang?: Locale }) {
   const [scene, setScene] = useState<Scene>("scattered");
   const { size, k } = MODES[mode];
   const relevant = SCENES[scene];
-  const selected = selectBlocks(relevant, size, k);
+  const { selected, counts } = selectBlocks(relevant, size, k);
   const isRead = (token: number) => selected.has(Math.floor(token / size));
   const covered = relevant.filter(isRead).length;
+  const pct = Math.round((covered / relevant.length) * 100);
   const blocks = Array.from({ length: TOKENS / size }, (_, block) => block);
 
   return (
@@ -100,26 +101,34 @@ export default function BlockSelectViz({ lang = "zh" }: { lang?: Locale }) {
       </div>
       <div className="m4-scroll">
         <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={BLOCK.title[lang]}>
-          {blocks.map((block) => (
-            <rect
-              key={`${size}-${block}`}
-              className={`m4-blk${selected.has(block) ? " is-sel" : ""}`}
-              x={tokenX(block * size) + 0.5}
-              y={tokenY(block * size)}
-              width={size * CELL - 1}
-              height={ROW_H - 5}
-              rx={2}
-            />
-          ))}
-          {relevant.map((token) => (
-            <circle
-              key={token}
-              className={`m4-dot${isRead(token) ? " is-hit" : ""}`}
-              cx={tokenX(token) + CELL / 2}
-              cy={tokenY(token) + (ROW_H - 5) / 2}
-              r={2.8}
-            />
-          ))}
+          {blocks.map((block) => {
+            const hits = counts.get(block) ?? 0;
+            return (
+              <rect
+                key={`${size}-${block}`}
+                className={`m4-blk${selected.has(block) ? " is-sel" : ""}`}
+                x={tokenX(block * size) + 0.5}
+                y={tokenY(block * size)}
+                width={size * CELL - 1}
+                height={ROW_H - 5}
+                rx={2}
+              >
+                <title>{`Block #${block} (${size} tokens) · ${hits} relevant`}</title>
+              </rect>
+            );
+          })}
+          {relevant.map((token) => {
+            const hit = isRead(token);
+            return (
+              <circle
+                key={`${scene}-${token}`}
+                className={`m4-dot${hit ? " is-hit" : ""}`}
+                cx={tokenX(token) + CELL / 2}
+                cy={tokenY(token) + (ROW_H - 5) / 2}
+                r={hit ? 3.2 : 2.7}
+              />
+            );
+          })}
         </svg>
       </div>
       <div className="m4-readout">
@@ -131,6 +140,13 @@ export default function BlockSelectViz({ lang = "zh" }: { lang?: Locale }) {
         </span>
         <span>
           {BLOCK.covered[lang]}: <b>{covered} / {relevant.length}</b>
+        </span>
+        <span className="m4-cov-wrap">
+          {BLOCK.coverage[lang]}:
+          <span className="m4-cov-track" aria-hidden="true">
+            <span className="m4-cov-fill" style={{ width: `${pct}%` }} />
+          </span>
+          <b>{pct}%</b>
         </span>
       </div>
     </Stage>
