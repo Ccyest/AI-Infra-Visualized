@@ -5,7 +5,7 @@ import { TRAIN } from "./strings";
 import "./styles.css";
 
 /* 六个训练阶段,每一行是一项技术在哪些阶段开启(report 2.3、2.4、4.2、5.2、6)。
-   列宽相等,不代表算力占比。点击/悬停阶段列可高亮该阶段启用的全部技术。 */
+   列宽相等,不代表算力占比。点击/悬停阶段列可高亮该阶段启用的全部技术并显示该阶段的上下文与切换要点。 */
 
 type RowId = keyof typeof TRAIN.rows;
 
@@ -67,6 +67,15 @@ export default function TrainStagesViz({ lang = "zh" }: { lang?: Locale }) {
             </g>
           ))}
 
+          {/* MTP → DSpark 切换折线指示(col 1 结束 → col 2 开始) */}
+          <path
+            d={`M${colX(2) - 4} ${rowY(2) + 8.5} H${colX(2)} V${rowY(3) + 8.5} H${colX(2) + 4}`}
+            fill="none"
+            stroke="var(--series-5)"
+            strokeWidth={1.6}
+            strokeDasharray="3 2"
+          />
+
           {ROWS.map(([id, from, to, color], row) => {
             const active = activeCol === null || (activeCol >= from && activeCol <= to);
             return (
@@ -92,6 +101,9 @@ export default function TrainStagesViz({ lang = "zh" }: { lang?: Locale }) {
             Muon: {TRAIN.muonNote[lang]}
           </text>
         </svg>
+      </div>
+      <div className="m4-step-desc" key={activeCol ?? "all"}>
+        {activeCol === null ? TRAIN.defaultNote[lang] : TRAIN.stageNotes[activeCol]?.[lang]}
       </div>
     </Stage>
   );

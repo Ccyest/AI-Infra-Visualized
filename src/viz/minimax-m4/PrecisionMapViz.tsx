@@ -4,7 +4,8 @@ import { Seg, Stage, tone } from "./parts";
 import { PREC } from "./strings";
 import "./styles.css";
 
-/* 各模块用什么精度(report 2.4.2 与 3.1)。按精度筛选时,匹配项高亮,其余条目变淡。 */
+/* 各模块用什么精度(report 2.4.2 与 3.1)。
+   按精度筛选或点击卡片内任意精度 chip,高亮对应模块并在下方给出「为什么用这个精度」的直白解释。 */
 
 type Precision = "FP4" | "FP8" | "BF16" | "FP16";
 type Filter = Precision | "all";
@@ -64,14 +65,22 @@ export default function PrecisionMapViz({ lang = "zh" }: { lang?: Locale }) {
                   key={item}
                 >
                   <span>{PREC.items[item][lang]}</span>
-                  <span className="m4-chip" style={tone(COLOR[precision])}>
+                  <button
+                    type="button"
+                    className="m4-chip"
+                    style={tone(COLOR[precision])}
+                    onClick={() => setFilter((prev) => (prev === precision ? "all" : precision))}
+                  >
                     {precision}
-                  </span>
+                  </button>
                 </div>
               );
             })}
           </section>
         ))}
+      </div>
+      <div className="m4-step-desc" key={filter}>
+        {PREC.rationale[filter][lang]}
       </div>
     </Stage>
   );

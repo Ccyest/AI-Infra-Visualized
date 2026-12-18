@@ -8,7 +8,7 @@ import "./styles.css";
 /* 同样的读取预算,两种 block 粒度。示意数据,每个轴缩小到 1/8:
    上下文 768 token,预算 64 token。MSA 档 = 32 × 2,MSA2 档 = 4 × 16
    (真实配置 128 × 16 与 16 × 128,粒度同样差 8 倍)。
-   block 的打分取块内相关 token 的个数,同分取靠前的 block。 */
+   展示覆盖率的同时,显式给出「噪声 token 浪费比例」并支持悬停/点击单个 block 查看命中情况。 */
 
 const COLS = 96;
 const TOKENS = 768;
@@ -51,11 +51,15 @@ const tokenY = (token: number) => PAD + Math.floor(token / COLS) * ROW_H;
 export default function BlockSelectViz({ lang = "zh" }: { lang?: Locale }) {
   const [mode, setMode] = useState<Mode>("coarse");
   const [scene, setScene] = useState<Scene>("scattered");
+  const [hoverBlk, setHoverBlk] = useState<number | null>(null);
   const { size, k } = MODES[mode];
   const relevant = SCENES[scene];
   const { selected, counts } = selectBlocks(relevant, size, k);
   const isRead = (token: number) => selected.has(Math.floor(token / size));
   const covered = relevant.filter(isRead).length;
+  const totalRead = k * size;
+  const noiseTokens = totalRead - covered;
+  const noisePct = Math.round((noiseTokens / totalRead) * 100);
   const pct = Math.round((covered / relevant.length) * 100);
   const blocks = Array.from({ length: TOKENS / size }, (_, block) => block);
 
@@ -83,7 +87,10 @@ export default function BlockSelectViz({ lang = "zh" }: { lang?: Locale }) {
         <Seg
           label={BLOCK.modeLabel[lang]}
           value={mode}
-          onChange={setMode}
+          onChange={(m) => {
+            setMode(m);
+            setHoverBlk(null);
+          }}
           options={[
             { value: "coarse", label: BLOCK.coarse[lang] },
             { value: "fine", label: BLOCK.fine[lang] },
@@ -100,7 +107,7 @@ export default function BlockSelectViz({ lang = "zh" }: { lang?: Locale }) {
         />
       </div>
       <div className="m4-scroll">
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={BLOCK.title[lang]}>
+        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={BLOCK.title[lang]} onMouseLeave={() => setHoverBlk(null)}>
           {blocks.map((block) => {
             const hits = counts.get(block) ?? 0;
             return (
@@ -112,6 +119,7 @@ export default function BlockSelectViz({ lang = "zh" }: { lang?: Locale }) {
                 width={size * CELL - 1}
                 height={ROW_H - 5}
                 rx={2}
+                onMouseEnter={() => setHoverBlk(block)}
               >
                 <title>{`Block #${block} (${size} tokens) · ${hits} relevant`}</title>
               </rect>
@@ -126,6 +134,7 @@ export default function BlockSelectViz({ lang = "zh" }: { lang?: Locale }) {
                 cx={tokenX(token) + CELL / 2}
                 cy={tokenY(token) + (ROW_H - 5) / 2}
                 r={hit ? 3.2 : 2.7}
+                style={{ pointerEvents: "none" }}
               />
             );
           })}
@@ -134,9 +143,6 @@ export default function BlockSelectViz({ lang = "zh" }: { lang?: Locale }) {
       <div className="m4-readout">
         <span>
           {BLOCK.blocks[lang]}: <b>{k} × {size}</b>
-        </span>
-        <span>
-          {BLOCK.read[lang]}: <b>{k * size}</b>
         </span>
         <span>
           {BLOCK.covered[lang]}: <b>{covered} / {relevant.length}</b>
@@ -148,6 +154,14 @@ export default function BlockSelectViz({ lang = "zh" }: { lang?: Locale }) {
           </span>
           <b>{pct}%</b>
         </span>
+        <span>
+          {BLOCK.noise[lang]}: <b>{noiseTokens} / {totalRead} ({noisePct}%)</b>
+        </span>
+        {hoverBlk !== null && (
+          <span>
+            Block #{hoverBlk}: <b>{counts.get(hoverBlk) ?? 0} / {size}</b>
+          </span>
+        )}
       </div>
     </Stage>
   );

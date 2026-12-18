@@ -6,7 +6,7 @@ import { KERNEL } from "./strings";
 import "./styles.css";
 
 /* report Figure 6:各家 sparse attention kernel 的相对吞吐(MSA = 1×)。
-   数值按原图柱顶标注逐个录入。支持悬停/点击单一方法高亮对比四组指标。 */
+   数值按原图柱顶标注逐个录入。支持悬停/点击单一方法高亮对比四组指标,底部实时汇总选中方法的四组倍数。 */
 
 const METHODS = [
   { name: "QSA", color: "var(--series-4)" },
@@ -23,12 +23,12 @@ const GROUPS = [
   { key: "decode", values: [0.7, 3.88, 6.3, 1, 8.0] },
 ] as const;
 
-const PLOT = { width: 720, height: 312, left: 40, right: 10, top: 40, bottom: 32 };
+const PLOT = { width: 760, height: 312, left: 42, right: 12, top: 40, bottom: 32 };
 const Y_MAX = 8.6;
 const Y_TICKS = [0, 2, 4, 6, 8];
 const GROUP_W = (PLOT.width - PLOT.left - PLOT.right) / GROUPS.length;
 const BAR_W = 24;
-const BAR_GAP = 5;
+const BAR_GAP = 7;
 const BARS_W = METHODS.length * BAR_W + (METHODS.length - 1) * BAR_GAP;
 
 const y = (value: number) => PLOT.top + (1 - value / Y_MAX) * (PLOT.height - PLOT.top - PLOT.bottom);
@@ -38,6 +38,8 @@ export default function KernelBenchViz({ lang = "zh" }: { lang?: Locale }) {
   const [focus, setFocus] = useState<string | null>(null);
 
   const toggleFocus = (name: string) => setFocus((prev) => (prev === name ? null : name));
+  const activeMethod = focus ?? "MSA2";
+  const mIdx = METHODS.findIndex((m) => m.name === activeMethod);
 
   return (
     <Stage
@@ -45,7 +47,7 @@ export default function KernelBenchViz({ lang = "zh" }: { lang?: Locale }) {
       subtitle={KERNEL.subtitle[lang]}
       footer={<Legend items={METHODS.map((method) => ({ label: method.name, swatch: { background: method.color } }))} />}
     >
-      <div className="m4-chart" style={{ maxWidth: 760, margin: "0 auto" }}>
+      <div className="m4-chart" style={{ maxWidth: 780, margin: "0 auto" }}>
         <svg viewBox={`0 0 ${PLOT.width} ${PLOT.height}`} role="img" aria-label={KERNEL.title[lang]} onMouseLeave={() => setFocus(null)}>
           <g className="m4-axes">
             {Y_TICKS.map((tick) => (
@@ -96,6 +98,21 @@ export default function KernelBenchViz({ lang = "zh" }: { lang?: Locale }) {
           )}
         </svg>
       </div>
+      {mIdx >= 0 && (
+        <div className="m4-readout">
+          <span>
+            <b>{activeMethod}</b> {KERNEL.vsMsa[lang]}:
+          </span>
+          {GROUPS.map((g) => {
+            const v = g.values[mIdx] ?? 1;
+            return (
+              <span key={g.key}>
+                {KERNEL[g.key][lang]} <b>{v === 1 ? "1×" : `${v.toFixed(2)}×`}</b>
+              </span>
+            );
+          })}
+        </div>
+      )}
     </Stage>
   );
 }

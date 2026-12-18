@@ -7,9 +7,10 @@ import "./styles.css";
 
 /* report Figure 1(a) 的六个 benchmark。数值按原图柱顶标注逐个录入;
    Posttrain Bench v1.2 原图没有 GPT-6.2 Sol 的柱子。
-   切换 benchmark 时,各模型的圆点、连线和数值标签沿横轴平滑滑移。 */
+   支持按类别分组或按分数降序排列,并显示 M4 相对第二名 open-weight 模型的领先幅度。 */
 
 type Kind = "m4" | "open" | "closed";
+type Order = "group" | "rank";
 
 const MODELS: { name: string; kind: Kind }[] = [
   { name: "MiniMax-M4", kind: "m4" },
@@ -33,7 +34,7 @@ const BENCHMARKS: { name: string; values: (number | null)[]; min: number; max: n
 
 const W = 720;
 const LEFT = 176;
-const RIGHT = 64;
+const RIGHT = 68;
 const SPAN = W - LEFT - RIGHT;
 const TOP = 10;
 const ROW_H = 27;
@@ -44,9 +45,22 @@ const STROKE: Record<Kind, string> = { m4: "var(--series-1)", open: "var(--ink-2
 
 export default function ResultsViz({ lang = "zh" }: { lang?: Locale }) {
   const [index, setIndex] = useState(0);
+  const [order, setOrder] = useState<Order>("group");
   const bench = BENCHMARKS[index] ?? BENCHMARKS[0]!;
   const x = (value: number) => LEFT + ((value - bench.min) / (bench.max - bench.min)) * SPAN;
   const ticks = [bench.min, (bench.min + bench.max) / 2, bench.max];
+
+  const rows = MODELS.map((model, idx) => ({ model, value: bench.values[idx] ?? null }));
+  const sortedRows =
+    order === "rank"
+      ? [...rows].sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
+      : rows;
+
+  const m4Val = bench.values[0] ?? 0;
+  const bestOtherOpen = rows
+    .filter((r) => r.model.kind === "open" && r.value !== null)
+    .reduce((best, r) => ((r.value ?? -Infinity) > (best.value ?? -Infinity) ? r : best), rows[1]!);
+  const openGap = m4Val - (bestOtherOpen.value ?? 0);
 
   return (
     <Stage
@@ -69,6 +83,15 @@ export default function ResultsViz({ lang = "zh" }: { lang?: Locale }) {
           onChange={setIndex}
           options={BENCHMARKS.map((item, i) => ({ value: i, label: item.name }))}
         />
+        <Seg
+          label={RESULTS.orderLabel[lang]}
+          value={order}
+          onChange={setOrder}
+          options={[
+            { value: "group", label: RESULTS.orderGroup[lang] },
+            { value: "rank", label: RESULTS.orderRank[lang] },
+          ]}
+        />
       </div>
       <div className="m4-chart" style={{ maxWidth: 760, margin: "0 auto" }}>
         <svg viewBox={`0 0 ${W} ${AXIS_Y + 24}`} role="img" aria-label={`${RESULTS.title[lang]}: ${bench.name}`}>
@@ -82,8 +105,7 @@ export default function ResultsViz({ lang = "zh" }: { lang?: Locale }) {
               </g>
             ))}
           </g>
-          {MODELS.map((model, row) => {
-            const value = bench.values[row];
+          {sortedRows.map(({ model, value }, row) => {
             const cy = TOP + row * ROW_H + ROW_H / 2;
             const hero = model.kind === "m4";
             const px = value == null ? LEFT : x(value);
@@ -121,6 +143,14 @@ export default function ResultsViz({ lang = "zh" }: { lang?: Locale }) {
             );
           })}
         </svg>
+      </div>
+      <div className="m4-readout">
+        <span>
+          MiniMax-M4: <b>{m4Val.toFixed(bench.digits)}</b>
+        </span>
+        <span>
+          {RESULTS.openLead[lang]} ({bestOtherOpen.model.name}): <b>+{openGap.toFixed(bench.digits)}</b>
+        </span>
       </div>
     </Stage>
   );

@@ -5,11 +5,12 @@ import { POWER } from "./strings";
 import "./styles.css";
 
 /* 时钟频率是整条流水线共享的状态。两层 prefill,每层四个 kernel:QKV proj → MSA2 → O proj → MoE。
-   切换模式时,每个 kernel 方块的位移/宽度与顶部红线时钟频率平滑过渡,并用阴影区间标出相对基线的耗时变化。 */
+   切换模式时,每个 kernel 方块的位移/宽度与顶部红线时钟频率平滑过渡,并用阴影区间标出相对基线的耗时变化。
+   三种模式均配备清晰的因果说明:base 展示降频如何传染后续 kernel;energy 展示回频收益;restrict 展示限流代价。 */
 
 type Mode = "base" | "energy" | "restrict";
 
-const FREQ = { boost: 34, high: 40, mid: 50, midLow: 60, low: 72 } as const;
+const FREQ = { boost: 36, high: 42, mid: 52, midLow: 62, low: 74 } as const;
 
 const MODES: Record<Mode, { widths: number[]; freq: number[] }> = {
   base: {
@@ -29,7 +30,7 @@ const MODES: Record<Mode, { widths: number[]; freq: number[] }> = {
 const W = 780;
 const X0 = 84;
 const SCALE = 0.8;
-const BOX_Y = 98;
+const BOX_Y = 104;
 const BOX_H = 40;
 const BASE_END = X0 + MODES.base.widths.reduce((sum, width) => sum + width, 0) * SCALE;
 
@@ -48,7 +49,12 @@ export default function PowerWallViz({ lang = "zh" }: { lang?: Locale }) {
     })
     .join(" ");
   const end = X0 + widths.reduce((sum, width) => sum + width, 0) * SCALE;
-  const note = mode === "energy" ? POWER.noteEnergy[lang] : mode === "restrict" ? POWER.noteRestrict[lang] : "";
+  const note =
+    mode === "energy"
+      ? POWER.noteEnergy[lang]
+      : mode === "restrict"
+        ? POWER.noteRestrict[lang]
+        : POWER.noteBase[lang];
   const deltaX = Math.min(end, BASE_END);
   const deltaW = Math.abs(end - BASE_END);
 
@@ -67,7 +73,7 @@ export default function PowerWallViz({ lang = "zh" }: { lang?: Locale }) {
         />
       </div>
       <div className="m4-scroll">
-        <svg viewBox={`0 0 ${W} 202`} role="img" aria-label={POWER.title[lang]}>
+        <svg viewBox={`0 0 ${W} 182`} role="img" aria-label={POWER.title[lang]}>
           <text className="m4-lane" x={12} y={20}>
             {POWER.freq[lang]}
           </text>
@@ -80,23 +86,45 @@ export default function PowerWallViz({ lang = "zh" }: { lang?: Locale }) {
           <line className="m4-guide" x1={X0} x2={W - 12} y1={FREQ.boost} y2={FREQ.boost} />
 
           {/* 基线耗时竖线与差值高亮带 */}
-          <line className="m4-guide" x1={BASE_END} x2={BASE_END} y1={FREQ.boost - 12} y2={BOX_Y + BOX_H + 22} />
+          <line className="m4-guide" x1={BASE_END} x2={BASE_END} y1={FREQ.boost - 12} y2={BOX_Y + BOX_H + 20} />
           <text className="m4-muted" x={BASE_END} y={FREQ.boost - 16} textAnchor="middle">
             {POWER.baseline[lang]}
           </text>
           {mode !== "base" && deltaW > 1 && (
-            <rect
-              className={`m4-delta-band ${mode === "energy" ? "is-good" : "is-bad"}`}
-              x={deltaX}
-              y={BOX_Y}
-              width={deltaW}
-              height={BOX_H}
-              rx={5}
-            />
+            <g>
+              <rect
+                className={`m4-delta-band ${mode === "energy" ? "is-good" : "is-bad"}`}
+                x={deltaX}
+                y={BOX_Y}
+                width={deltaW}
+                height={BOX_H}
+                rx={5}
+              />
+              <text
+                className={mode === "energy" ? "m4-good" : "m4-warn"}
+                x={deltaX + deltaW / 2}
+                y={BOX_Y - 7}
+                textAnchor="middle"
+                style={{ fontSize: "9.5px" }}
+              >
+                {mode === "energy" ? "−6%" : "+60–150%"}
+              </text>
+            </g>
           )}
 
           {/* 平滑形变的时钟频率曲线 */}
           <path className="m4-freq" d={pathD} />
+
+          {/* base 模式下,在 QKV/O 位置标注降频提示箭头 */}
+          {mode === "base" &&
+            [0, 2, 4, 6].map((idx) => {
+              const cx = (starts[idx] ?? X0) + ((widths[idx] ?? 60) * SCALE) / 2;
+              return (
+                <text key={idx} className="m4-warn" x={cx} y={FREQ.low + 14} textAnchor="middle" style={{ fontSize: "9px" }}>
+                  ↓ TDP
+                </text>
+              );
+            })}
 
           {/* 平滑位移与缩放的 8 个 kernel 方块 */}
           {widths.map((width, i) => {
@@ -126,10 +154,10 @@ export default function PowerWallViz({ lang = "zh" }: { lang?: Locale }) {
               </text>
             );
           })}
-          <text className={mode === "energy" ? "m4-good" : mode === "restrict" ? "m4-warn" : "m4-strong"} x={X0} y={190}>
-            {note}
-          </text>
         </svg>
+      </div>
+      <div className="m4-step-desc" key={mode}>
+        {note}
       </div>
     </Stage>
   );
