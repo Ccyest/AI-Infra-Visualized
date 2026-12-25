@@ -1,0 +1,35 @@
+<script is:inline>
+  (() => {
+    const root = document.documentElement;
+    const system = window.matchMedia("(prefers-color-scheme: dark)");
+
+    function syncTheme() {
+      const saved = localStorage.getItem("theme");
+      const theme = saved === "light" || saved === "dark" ? saved : system.matches ? "dark" : "light";
+      if (root.dataset.theme === theme) return;
+
+      // Heading and figure heights differ between themes. Preserve the reading anchor.
+      const anchor = document.body && window.scrollY > 0
+        ? document.elementFromPoint(window.innerWidth / 2, window.innerHeight * 0.4)
+            ?.closest(".viz-stage, .prose > *, .references, .lesson-nav, .lesson-credit")
+        : null;
+      const top = anchor?.getBoundingClientRect().top;
+      root.dataset.theme = theme;
+      root.style.colorScheme = theme;
+      if (anchor) {
+        window.scrollBy({ top: anchor.getBoundingClientRect().top - top, behavior: "instant" });
+      }
+    }
+
+    syncTheme();
+    system.addEventListener("change", syncTheme);
+    window.addEventListener("pageshow", syncTheme);
+    window.addEventListener("storage", (event) => {
+      if (event.key === "theme" || event.key === null) syncTheme();
+    });
+    window.toggleTheme = () => {
+      localStorage.setItem("theme", root.dataset.theme === "dark" ? "light" : "dark");
+      syncTheme();
+    };
+  })();
+</script>

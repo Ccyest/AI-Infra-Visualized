@@ -3,6 +3,7 @@ import { CHROME, HTML_LANG } from "../lib/i18n";
 import type { Locale } from "../lib/i18n";
 import { withBase } from "../lib/paths";
 import { SITE } from "../site.config";
+import Theme from "./Theme.astro";
 import "../styles/global.css";
 
 interface Props {
@@ -55,14 +56,9 @@ const otherLang = locale === "en" ? "zh-CN" : "en";
     }
     <script is:inline>
       // 防主题闪烁:在渲染前应用用户手动选择的主题(无选择则跟随系统)
-      (() => {
-        document.documentElement.classList.add("js");
-        const saved = localStorage.getItem("theme");
-        if (saved === "light" || saved === "dark") {
-          document.documentElement.dataset.theme = saved;
-        }
-      })();
+      document.documentElement.classList.add("js");
     </script>
+    <Theme />
   </head>
   <body>
     <header class="site-header">
@@ -109,17 +105,8 @@ const otherLang = locale === "en" ? "zh-CN" : "en";
     </footer>
     <script is:inline>
       // 主题三态循环:跟随系统 → 亮 → 暗
-      document.getElementById("theme-toggle")?.addEventListener("click", () => {
-        const cur = localStorage.getItem("theme");
-        const next = cur === null ? "light" : cur === "light" ? "dark" : null;
-        if (next === null) {
-          localStorage.removeItem("theme");
-          delete document.documentElement.dataset.theme;
-        } else {
-          localStorage.setItem("theme", next);
-          document.documentElement.dataset.theme = next;
-        }
-      });
+      // 与首页统一后，首次跟随系统，手动切换时直接反转当前明暗。
+      document.getElementById("theme-toggle")?.addEventListener("click", window.toggleTheme);
       // 滚动淡入(参考 yichizhang.dev 的 reveal 动画;prefers-reduced-motion 时由 CSS 关闭)
       const revealed = document.querySelectorAll(".reveal");
       if ("IntersectionObserver" in window && revealed.length > 0) {

@@ -6,20 +6,16 @@
    亮/暗两套各自校验;可视化组件一律通过 var(--...) 取色,不要写死 hex。
    ============================================================ */
 :root {
+  --page: #fff;
+  --page-2: #f5f5f6;
+  --surface: #fff;
+  --ink: #101011;
+  --ink-2: #555558;
+  --muted: #67676b;
+  --border: #d8d8da;
   color-scheme: light;
-
-  --page: #fbfbfd;
-  --page-2: #f5f5f7;
-  --surface: #ffffff;
-  --nav-bg: rgba(251, 251, 253, 0.72);
-  --ink: #1d1d1f;
-  --ink-2: #515154;
-  --muted: #86868b;
   --grid: #e3e3e8;
   --axis: #d2d2d7;
-  --border: rgba(0, 0, 0, 0.06);
-  --tag-bg: #f0f0f3;
-
   --accent: #0071e3;
   --accent-hover: #0077ed;
   /* accent 底色上的文字色:暗色模式的浅蓝 accent 配白字不达 WCAG AA,需换深色 */
@@ -34,29 +30,29 @@
   --series-6: #008300;
   --series-7: #4a3aa7;
   --series-8: #e34948;
-
-  --radius: 16px;
-  --radius-sm: 10px;
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 4px 20px rgba(0, 0, 0, 0.06);
-  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.08);
+  --display: "Helvetica Neue", Helvetica, Arial, "PingFang SC", sans-serif;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+  --radius: 2px;
+  --radius-sm: 2px;
+  --tag-bg: var(--page-2);
+  --nav-bg: color-mix(in srgb, var(--page) 90%, transparent);
+  --mono: "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) {
+    --page: #050505;
+    --page-2: #181819;
+    --surface: #101011;
+    --ink: #fafafa;
+    --ink-2: #bfbfc2;
+    --muted: #aaa;
+    --border: #373739;
     color-scheme: dark;
-
-    --page: #000000;
-    --page-2: #111111;
-    --surface: #1c1c1e;
-    --nav-bg: rgba(0, 0, 0, 0.72);
-    --ink: #f5f5f7;
-    --ink-2: #a1a1a6;
-    --muted: #86868b;
     --grid: #2c2c2e;
     --axis: #424245;
-    --border: rgba(255, 255, 255, 0.08);
-    --tag-bg: #2c2c2e;
 
     --accent: #2997ff;
     --accent-hover: #40a9ff;
@@ -70,27 +66,20 @@
     --series-6: #008300;
     --series-7: #9085e9;
     --series-8: #e66767;
-
-    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.2);
-    --shadow-md: 0 4px 20px rgba(0, 0, 0, 0.3);
-    --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.4);
   }
 }
 
 :root[data-theme="dark"] {
+  --page: #050505;
+  --page-2: #181819;
+  --surface: #101011;
+  --ink: #fafafa;
+  --ink-2: #bfbfc2;
+  --muted: #aaa;
+  --border: #373739;
   color-scheme: dark;
-
-  --page: #000000;
-  --page-2: #111111;
-  --surface: #1c1c1e;
-  --nav-bg: rgba(0, 0, 0, 0.72);
-  --ink: #f5f5f7;
-  --ink-2: #a1a1a6;
-  --muted: #86868b;
   --grid: #2c2c2e;
   --axis: #424245;
-  --border: rgba(255, 255, 255, 0.08);
-  --tag-bg: #2c2c2e;
 
   --accent: #2997ff;
   --accent-hover: #40a9ff;
@@ -104,10 +93,6 @@
   --series-6: #008300;
   --series-7: #9085e9;
   --series-8: #e66767;
-
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.2);
-  --shadow-md: 0 4px 20px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.4);
 }
 
 /* ============================================================
@@ -135,18 +120,18 @@ body {
 }
 
 a {
-  color: var(--accent);
+  color: var(--ink);
   text-decoration: none;
   transition: color 0.2s ease;
 }
 
 a:hover {
-  color: var(--accent-hover);
+  color: var(--ink-2);
   text-decoration: underline;
 }
 
 code {
-  font-family: "SF Mono", SFMono-Regular, ui-monospace, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   font-size: 0.9em;
   background: var(--tag-bg);
   border-radius: 6px;
@@ -211,18 +196,19 @@ pre code {
 }
 
 .site-header-inner {
-  max-width: 980px;
+  max-width: 1168px;
   margin: 0 auto;
-  padding: 0.65rem 1.25rem;
+  padding: 0.65rem 24px;
   display: flex;
   align-items: center;
   gap: 1rem;
+  min-height: 66px;
 }
 
 .site-brand {
-  font-weight: 700;
   color: var(--ink);
-  letter-spacing: 0.01em;
+  letter-spacing: -0.04em;
+  font: 700 19px var(--display);
 }
 
 .site-brand:hover {
@@ -234,12 +220,12 @@ pre code {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 0.9rem;
+  gap: 22px;
   font-size: 0.9rem;
 }
 
 .site-nav a {
-  color: var(--ink-2);
+  color: var(--ink);
 }
 
 .site-nav a:hover {
@@ -248,17 +234,17 @@ pre code {
 }
 
 .sglang-link {
-  color: var(--accent) !important;
+  color: var(--ink) !important;
   font-weight: 600;
 }
 
 .sglang-link:hover {
-  color: var(--accent-hover) !important;
+  color: var(--ink-2) !important;
 }
 
 .lang-switch {
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   padding: 0.1rem 0.65rem;
   font-weight: 600;
 }
@@ -267,7 +253,7 @@ pre code {
   border: 1px solid var(--border);
   background: transparent;
   color: var(--ink-2);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   padding: 0.2rem 0.55rem;
   font-size: 0.9rem;
   cursor: pointer;
@@ -280,9 +266,9 @@ pre code {
 }
 
 main {
-  max-width: 980px;
+  max-width: 1020px;
   margin: 0 auto;
-  padding: 2rem 1.25rem 4rem;
+  padding: 66px 24px;
 }
 
 .site-footer {
@@ -370,13 +356,13 @@ main {
 }
 
 .btn-primary {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--ink);
+  color: var(--page);
 }
 
 .btn-primary:hover {
-  background: var(--accent-hover);
-  color: var(--accent-ink);
+  background: var(--ink-2);
+  color: var(--page);
   box-shadow: var(--shadow-md);
 }
 
@@ -431,30 +417,39 @@ main {
 .concept-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-top: 0.6rem;
+  gap: 0;
+  margin-top: 24px;
 }
 
 .concept-chip {
   font-size: 0.75rem;
   color: var(--ink-2);
-  background: var(--tag-bg);
-  border-radius: 999px;
-  padding: 0.1rem 0.65rem;
+  background: none;
+  border-radius: 0;
+  padding: 0;
 }
 
 /* ============================================================
    教程正文(MDX prose)
    ============================================================ */
 .lesson-header {
-  margin-bottom: 1.5rem;
+  margin-bottom: 38px;
+  padding-bottom: 36px;
+  border-bottom: 1px solid var(--ink);
+  margin-inline: auto;
+  max-width: 850px;
 }
 
 .lesson-header h1 {
-  font-size: clamp(1.7rem, 4vw, 2.2rem);
-  line-height: 1.25;
-  letter-spacing: -0.015em;
-  margin: 0.2rem 0 0.5rem;
+  font-size: clamp(36px, 4.2vw, 43px);
+  line-height: 1.2;
+  letter-spacing: -0.042em;
+  margin: 0 auto 22px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  font-family: var(--display);
+  font-weight: 700;
+  text-wrap: balance;
 }
 
 .lesson-header .lesson-desc {
@@ -462,32 +457,39 @@ main {
   margin: 0;
   /* 摘要里的 1. / 2. 分行显示 */
   white-space: pre-line;
+  font-size: 17px;
+  max-width: 800px;
+  line-height: 1.85;
+  text-wrap: pretty;
 }
 
 .prose {
-  max-width: 780px;
+  overflow-wrap: anywhere;
 }
 
-.prose > :is(h2, h3, p, ul, ol, blockquote, table, details, pre) {
-  max-width: 44em;
+.prose > :is(h2, h3, h4, p, ul, ol, blockquote, table, details, pre) {
+  max-width: 100%;
+  width: 744px;
+  margin-inline: auto;
 }
 
 .prose h2 {
-  font-size: 1.4rem;
-  letter-spacing: -0.01em;
-  margin: 2.4rem 0 0.8rem;
+  font-size: 28px;
+  letter-spacing: -0.035em;
+  margin-block: 2.4rem 0.8rem;
   padding-top: 0.4rem;
+  line-height: 1.4;
 }
 
 .prose h3 {
-  font-size: 1.1rem;
-  margin: 1.8rem 0 0.6rem;
+  font-size: 21px;
+  margin-block: 1.8rem 0.6rem;
 }
 
 .prose blockquote {
-  margin: 1rem 0;
+  margin-block: 1rem;
   padding: 0.6rem 1rem;
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--ink);
   background: var(--surface);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   box-shadow: var(--shadow-sm);
@@ -499,7 +501,7 @@ main {
 }
 
 .lesson-details {
-  margin: 1rem 0;
+  margin-block: 1rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
@@ -554,7 +556,7 @@ main {
   padding: 1rem 1.4rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--ink);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-sm);
   color: inherit;
@@ -571,7 +573,7 @@ main {
 .sglang-cta-title {
   display: block;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--ink);
 }
 
 .sglang-cta-sub {
@@ -582,7 +584,7 @@ main {
 
 .sglang-cta-arrow {
   font-size: 1.4rem;
-  color: var(--accent);
+  color: var(--ink);
   flex: none;
   transition: transform 0.2s ease;
 }
@@ -619,15 +621,16 @@ main {
    可视化舞台(VizStage)—— 所有课程共用
    ============================================================ */
 .viz-stage {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
-  padding: 1rem 1.1rem 0.9rem;
+  background: var(--page-2);
+  border-block: 1px solid var(--border);
+  border-top-color: var(--ink);
+  padding: 1.4rem 1.25rem;
   margin: 1.6rem 0;
   /* 突破正文列宽(780px),让网格有更大的展示空间 */
-  width: min(920px, calc(100vw - 2.5rem));
+  width: 100%;
   transition: background 0.4s ease, box-shadow 0.3s ease;
+  max-width: 100%;
+  overflow-wrap: normal;
 }
 
 .viz-head {
@@ -635,12 +638,13 @@ main {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.3rem 0.8rem;
-  margin-bottom: 0.6rem;
+  margin-bottom: 1.2rem;
 }
 
 .viz-title {
   font-weight: 650;
-  font-size: 1rem;
+  font-size: 18px;
+  letter-spacing: -0.02em;
 }
 
 .viz-subtitle {
@@ -657,7 +661,7 @@ main {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
-  margin: 0.7rem 0 0.2rem;
+  margin: 1.25rem 0 0.2rem;
 }
 
 .viz-btn {
@@ -668,7 +672,7 @@ main {
   border: 1px solid var(--border);
   background: transparent;
   color: var(--ink);
-  border-radius: 999px;
+  border-radius: 3px;
   min-width: 2.1rem;
   height: 1.95rem;
   padding: 0 0.7rem;
@@ -690,20 +694,20 @@ main {
 }
 
 .viz-btn:hover:not(:disabled) {
-  border-color: var(--accent);
+  border-color: var(--ink);
   transform: translateY(-1px);
 }
 
 .viz-btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-ink);
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--page);
   font-weight: 600;
 }
 
 .viz-btn.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--ink-2);
+  border-color: var(--ink-2);
 }
 
 .viz-btn:disabled {
@@ -713,7 +717,7 @@ main {
 
 .viz-scrub {
   flex: 1 1 120px;
-  accent-color: var(--accent);
+  accent-color: var(--ink);
   min-width: 100px;
 }
 
@@ -1005,5 +1009,205 @@ main {
   .lesson-card,
   .sglang-cta {
     transition: none;
+  }
+}
+
+.lesson-header .lesson-dates {
+  color: var(--muted);
+  font: 12px var(--mono);
+  letter-spacing: 0.025em;
+  margin-bottom: 20px;
+}
+
+.prose > :is(p, ul, ol, blockquote) {
+  font-size: 17px;
+  line-height: 1.9;
+}
+
+.prose > :is(ul, ol) {
+  padding-inline-start: 1.55em;
+}
+
+.prose a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.prose :not(pre) > code {
+  border-radius: 2px;
+}
+
+.prose pre.astro-code {
+  background: #161618 !important;
+  padding: 20px;
+  line-height: 1.8;
+  font-size: 15px;
+}
+
+.astro-code span[style*="#6A737D"] {
+  color: #acacaf !important;
+}
+
+.prose .katex {
+  display: inline-block;
+  max-width: 100%;
+  overflow: auto hidden;
+  vertical-align: middle;
+  padding: 3px 0;
+  font-size: 1.08em;
+}
+
+.prose .katex-display {
+  overflow: auto hidden;
+  padding-block: 8px;
+}
+
+[data-theme="dark"] .lesson-header {
+  text-align: center;
+  border-color: var(--border);
+  padding-bottom: 44px;
+  max-width: none;
+}
+
+[data-theme="dark"] .lesson-header h1 {
+  font-size: clamp(34px, 4.5vw, 62px);
+}
+
+[data-theme="dark"] .lesson-desc {
+  margin-inline: auto;
+  text-wrap: balance;
+}
+
+[data-theme="dark"] .lesson-dates,
+[data-theme="dark"] .concept-chips {
+  justify-content: center;
+}
+
+[data-theme="dark"] .prose > :is(p, ol, ul) {
+  color: var(--ink-2);
+}
+
+[data-theme="dark"] .prose :is(b, strong) {
+  color: var(--ink);
+}
+
+[data-theme="dark"] .prose .viz-stage {
+  border: 1px solid var(--border);
+  padding: 2rem;
+  background: var(--surface);
+}
+
+[data-theme="dark"] .viz-stage .viz-btn {
+  border-radius: 1.5rem;
+}
+
+.concept-chip + .concept-chip::before {
+  content: "/";
+  margin: 0 10px;
+  color: var(--muted);
+}
+
+.sglang-cta,
+.references,
+.lesson-credit,
+.lesson-nav {
+  max-width: 744px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.references a,
+.lesson-credit a,
+.lesson-nav a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.prose > table {
+  display: block;
+  overflow-x: auto;
+}
+
+.prose .kb-cell {
+  border-radius: 3px;
+}
+
+.prose .kb-step-desc {
+  border-left-color: var(--ink);
+  margin-top: 1.25rem;
+}
+
+.prose > astro-island > :not(.viz-stage) {
+  max-width: 100%;
+}
+
+@media (max-width: 768px) {
+  .site-header-inner {
+    min-height: 55px;
+    padding: 8px 14px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .site-brand {
+    font-size: 16px;
+  }
+  .site-nav {
+    gap: 10px;
+    font-size: 12px;
+  }
+  .site-nav :is(.theme-toggle, .lang-switch) {
+    padding: 2px 6px;
+  }
+  main {
+    padding: 34px 18px;
+  }
+  .lesson-header h1,
+  [data-theme="dark"] .lesson-header h1 {
+    font-size: clamp(26px, 7.3vw, 37px);
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+  }
+  .lesson-header .lesson-desc,
+  .prose > :is(p, ul, ol, blockquote) {
+    font-size: 16px;
+    line-height: 1.8;
+  }
+  .lesson-header {
+    padding-bottom: 24px;
+    margin-bottom: 24px;
+  }
+  .concept-chips {
+    row-gap: 6px;
+  }
+  .prose h2 {
+    font-size: 23px;
+    margin-top: 24px;
+  }
+  .prose h3 {
+    font-size: 19px;
+  }
+  .prose pre.astro-code {
+    font-size: 14px;
+    padding: 14px;
+  }
+  .prose .viz-stage,
+  [data-theme="dark"] .prose .viz-stage {
+    padding: 16px 10px;
+    overflow-x: auto;
+  }
+  .viz-stage .viz-btn {
+    min-height: 36px;
+  }
+}
+
+@media (max-width: 455px) {
+  .site-header-inner {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .site-nav {
+    margin: 0;
+    justify-content: space-between;
   }
 }
