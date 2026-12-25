@@ -58,6 +58,14 @@ const altPath = twin
           {updatedDate && <span>{CHROME.updated[locale]} <time datetime={updatedDate}>{updatedDate}</time></span>}
         </div>
       )}
+      <img
+        class="lesson-cover"
+        src={withBase(`/covers/${slug}.webp`)}
+        width="1600"
+        height="900"
+        alt=""
+        decoding="async"
+      />
       <p class="lesson-desc" set:html={descHtml} />
       {
         concepts.length > 0 && (

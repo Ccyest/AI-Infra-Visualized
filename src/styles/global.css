@@ -432,6 +432,14 @@ main {
 /* ============================================================
    教程正文(MDX prose)
    ============================================================ */
+.lesson-cover {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 24px auto;
+  border: 1px solid var(--border);
+}
+
 .lesson-header {
   margin-bottom: 38px;
   padding-bottom: 36px;
