@@ -1,11 +1,10 @@
 <script is:inline>
   (() => {
     const root = document.documentElement;
-    const system = window.matchMedia("(prefers-color-scheme: dark)");
 
     function syncTheme() {
       const saved = localStorage.getItem("theme");
-      const theme = saved === "light" || saved === "dark" ? saved : system.matches ? "dark" : "light";
+      const theme = saved === "light" ? "light" : "dark";
       if (root.dataset.theme === theme) return;
 
       // Heading and figure heights differ between themes. Preserve the reading anchor.
@@ -22,7 +21,6 @@
     }
 
     syncTheme();
-    system.addEventListener("change", syncTheme);
     window.addEventListener("pageshow", syncTheme);
     window.addEventListener("storage", (event) => {
       if (event.key === "theme" || event.key === null) syncTheme();
