@@ -23,35 +23,29 @@ import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
 
 ## 推理系统优化
 
-一个 coding agent 读完几千行代码，调工具跑测试。测试跑完，第二次请求只多了一段测试结果，为什么有时还要等好几秒才出第一个 token？
-
-我会先查两件事。上一次算过的 KV 还在不在？如果还在，这个请求在队里等了多久？
+我选 SGLang 做推理系统优化，主要看两点。调度、缓存和 GPU 执行要一起改，代码好不好动？换到几十张卡上跑，在满足延迟要求的前提下，每张卡能多跑多少 token？
 
 ### 一次请求怎么跑到 GPU 上
 
-拿两张卡做张量并行（TP = 2），两张卡一起算同一个请求。图里每个圆角框是一个进程。SGLang 先[广播请求](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler_components/request_receiver.py#L101-L109)，**两个 Scheduler 各自组出相同的 batch**。vLLM V1 则由**一个 EngineCore 统一调度**，再把结果发给两个 Worker。
+拿两张卡做张量并行（TP = 2），两张卡一起算同一个请求。图里每个圆角框代表一个进程。SGLang 先[广播请求](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler_components/request_receiver.py#L101-L109)，两个 Scheduler 各自组出相同的 batch。vLLM V1 由一个 EngineCore 统一调度，再把结果发给两个 Worker。
 
 <RequestPathViz client:visible />
 
-vLLM V1 的 `AsyncLLM` 把请求交给 `EngineCore`。调度器记录每个请求已经算了多少个 token（`num_computed_tokens`）。把 prompt、已生成的内容和待验证的草稿 token 加起来，减去已经算过的，就知道还要算多少。正在 decode 的请求可能只差一个 token，新来的长 prompt 可能差几千个。
+### 调度器放在哪，改代码时有什么区别？
 
-每一步，调度器把有限的 token 预算分给这些请求。长 prompt 这轮算不完，下轮接着算。这样 prefill 和 decode 就可以用同一套逻辑调度。Worker 根据 `SchedulerOutput` 增量更新手上的请求状态。
+**vLLM 省掉了每张卡重复做调度的工作，SGLang 省掉了每轮把调度结果跨进程发给 Worker 的步骤。** 这个差别在改 KV 缓存的时候很明显。
 
-看 SGLang，我一般从[调度器的主循环](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler.py#L2286-L2359)读起。调度器看完等待队列和还在生成的请求，决定这一轮跑谁，组出一个 `ScheduleBatch`。开了 overlap，GPU 跑当前 batch 的时候，CPU 就可以处理上一个 batch 的结果。
+比如一个 coding agent 读完几千行代码，调工具跑测试。等它回来，旧的 KV 已经被挤出显存，引擎一边让请求排队，一边从外部存储把 KV 取回来。KV 一到，可能只剩几十个 token 的测试结果要算。要是等排到队头才查缓存，优先跑短请求的调度器就可能一直把它当成长请求往后排。
 
-接下来，[`TpModelWorker`](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L659-L726) 把它转成模型前向用的 `ForwardBatch`。拿刚才的第二次请求来说，prefill 复用了多少个 token，看 `extend_prefix_lens`。新算的 KV 往哪写，看 `out_cache_loc`。再对一下请求入队和进 batch 的时间，就能分清它是等得久，还是重算得多。
+在 vLLM V1 里，即使同一个 TP 组从两张卡扩到八张卡，也只有 EngineCore 需要给队列排序。只要它手上的信息够用，我改优先级规则，Worker 一行代码都不用动。
 
-### 试着改一次调度策略
+麻烦在于，有些信息得从 Worker 那里拿。比如 vLLM 接入 LMCache 异步加载 KV 时，调度端[列出要取哪些数据](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1855-L1876)，Worker [回报哪些请求已经搬完](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1357-L1385)。如果我想把只差几页就能搬完的请求也提前，光看完成名单就不够了。每张卡还差几页，得想办法再传回 EngineCore。
 
-假设队里先后来了两个请求 A 和 B，输入都是 8,192 个 token。A 第一次来，B 是刚跑完测试回来的 agent，前 7,168 个 token 的 KV 还在。这一步只剩 2,048 个 token 的 prefill 预算。
+SGLang 的调度器和 Worker 在同一个进程里。以 HiCache 为例，在最短 prefill 优先的策略下，调度器会[先查哪些前缀刚刚取回，再给请求排序](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L657-L686)。这样 agent 的 KV 一到，请求就有机会排到前面。轮到它跑，调度器把[对应的加载编号写进 batch](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler.py#L5114-L5120)，[Worker 直接从 batch 里取](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L672-L677)。要把剩余页数也纳入调度，我可以直接扩展本地缓存接口。
 
-按到达顺序先跑 A，用完预算，A 还剩 6,144 个 token，B 也得等。换个顺序，**B 只要再算 1,024 个 token，这一步就能出第一个 token**。
+不过，**让每张卡自己调度，就得保证所有卡选中同一批请求**。比如两个进程各看自己的时钟，一边觉得预取超时了，另一边还在等，组出来的 batch 就可能不一样。为此，SGLang 的 Unified Radix Cache 在启用预取超时策略时，会[汇总各张卡的超时判断](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/mem_cache/unified_radix_cache.py#L3021-L3049)。只要有一张卡超时，大家就一起停止等待这次预取。
 
-SGLang 有现成的 `--schedule-policy lpm`，优先调度命中前缀更长的请求。vLLM 也有类似的选项 `cache_aware_admission_window`。开启后，KV 占用较高时，调度器会往队列后面多看几个请求，让缓存命中的先跑。接下来的问题是，如果一直有老会话回来，A 要等到什么时候？
-
-我想试试给等待时间设个阈值。等得太久的请求先跑，其他请求继续按命中长度排。在 SGLang 里，我可以从[给等待队列排序的函数](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L815-L827)下手，KV 分配器、Attention kernel 和模型都不用动。
-
-然后用同一批请求，按原来的时间间隔回放。除了统计实际做了多少 prefill，还要把新请求和老会话分开看 P95 首 token 延迟（TTFT）。如果总体命中率提高了，新请求却排了更久，这个代价得算进去。这就是我觉得 SGLang 适合做二次开发的地方。**改的是队列顺序，验证时能一路追到 GPU 实际算了哪些 token。**
+所以只改队列优先级，我觉得 vLLM 的集中调度很省心。要压低首 token 延迟（TTFT），我经常得同时调整请求进 batch 和 KV 搬回显存的时机。能在一个进程里把这两件事一起调通，是我更愿意在 SGLang 上做二次开发的原因。
 
 ### 命中的前缀能用多少
 
