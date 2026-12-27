@@ -33,3 +33,17 @@ export const BENCH = {
     en: "Pairs match on model, workload, hardware, GPU count, parallelism, concurrency, precision, speculative decoding and KV offload. Dates and software versions may differ.",
   },
 } satisfies Record<string, Localized>;
+
+export const FLOW = {
+  title: { zh: "请求路径 · TP = 2", en: "Request path · TP = 2" },
+  request: { zh: "请求", en: "Request" },
+  plan: { zh: "调度结果", en: "Schedule" },
+  sgl: {
+    zh: "SGLang 的 TokenizerManager 把请求发给第一个 Scheduler。它向另一个 Scheduler 广播请求，各自调用进程内的 TpModelWorker 驱动 GPU。",
+    en: "SGLang’s TokenizerManager sends the request to the first scheduler, which broadcasts it to its peer. Each scheduler calls its own TpModelWorker to run the forward pass.",
+  },
+  vllm: {
+    zh: "vLLM V1 的 AsyncLLM 把请求发给 EngineCore，由它统一调度，再把调度结果发给两个 GPU Worker。",
+    en: "vLLM V1’s AsyncLLM sends the request to EngineCore, which schedules it once and sends the result to both GPU workers.",
+  },
+} satisfies Record<string, Localized>;

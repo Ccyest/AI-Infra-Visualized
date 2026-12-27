@@ -16,6 +16,7 @@ references:
     url: "https://inferencex.semianalysis.com/"
 ---
 
+import RequestPathViz from "../../../viz/sglang-vs-vllm/RequestPathViz";
 import PrefixCacheViz from "../../../viz/sglang-vs-vllm/PrefixCacheViz";
 import RlLoopViz from "../../../viz/sglang-vs-vllm/RlLoopViz";
 import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
@@ -27,6 +28,10 @@ import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
 我会先查两件事。上一次算过的 KV 还在不在？如果还在，这个请求在队里等了多久？
 
 ### 一次请求怎么跑到 GPU 上
+
+拿两张卡做张量并行（TP = 2），两张卡一起算同一个请求。图里每个圆角框是一个进程。SGLang 先[广播请求](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler_components/request_receiver.py#L101-L109)，**两个 Scheduler 各自组出相同的 batch**。vLLM V1 则由**一个 EngineCore 统一调度**，再把结果发给两个 Worker。
+
+<RequestPathViz client:visible />
 
 vLLM V1 的 `AsyncLLM` 把请求交给 `EngineCore`。调度器记录每个请求已经算了多少个 token（`num_computed_tokens`）。把 prompt、已生成的内容和待验证的草稿 token 加起来，减去已经算过的，就知道还要算多少。正在 decode 的请求可能只差一个 token，新来的长 prompt 可能差几千个。
 

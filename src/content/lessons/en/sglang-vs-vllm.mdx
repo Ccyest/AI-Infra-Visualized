@@ -16,6 +16,7 @@ references:
     url: "https://inferencex.semianalysis.com/"
 ---
 
+import RequestPathViz from "../../../viz/sglang-vs-vllm/RequestPathViz";
 import PrefixCacheViz from "../../../viz/sglang-vs-vllm/PrefixCacheViz";
 import RlLoopViz from "../../../viz/sglang-vs-vllm/RlLoopViz";
 import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
@@ -24,7 +25,11 @@ import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
 
 A coding agent sends a long prompt, gets a tool call back, then waits a few seconds for a test to finish. When it comes back, nearly the whole prompt is identical. When the first token is slow, I start with two questions. Did it keep the old KV cache? And where does the returning request go in the queue?
 
-### What the scheduler sees
+### How a request reaches the GPU
+
+With tensor parallelism across two GPUs (TP = 2), both GPUs work on the same request. Each rounded box represents a process. SGLang [broadcasts the request](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler_components/request_receiver.py#L101-L109) so **each rank’s scheduler builds the same batch**. In vLLM V1, **one EngineCore schedules the batch** and sends the plan to both workers.
+
+<RequestPathViz client:visible lang="en" />
 
 In vLLM V1, `AsyncLLM` passes requests to `EngineCore`. Its scheduler keeps track of the prompt, generated tokens and any speculative tokens waiting for verification. Subtract the number already processed (`num_computed_tokens`) to get the work left to do. Each step has a token budget. A decoding request might need just one token, while a fresh prompt might need thousands. The scheduler can spend part of the budget on that prompt and carry the rest over to the next step. Workers get the changes in `SchedulerOutput` and reuse the request state they already hold.
 

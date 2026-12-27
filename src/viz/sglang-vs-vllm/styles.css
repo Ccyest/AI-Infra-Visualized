@@ -293,3 +293,120 @@
     transition: background 140ms, fill 160ms;
   }
 }
+
+.svv-flow .viz-head { align-items: center; margin-bottom: 1.45rem; }
+.svv-flow-key, .svv-flow-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  color: var(--ink-2);
+}
+
+.svv-flow-key { gap: 1.2rem; }
+.svv-flow-key span::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.svv-flow-key span + span::before {
+  width: 13px;
+  height: 3px;
+  border-radius: 1px;
+  box-shadow: 0 -5px currentColor, 0 5px currentColor;
+}
+
+.svv-paths {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.svv-engine {
+  --flow: var(--series-1);
+  text-align: center;
+}
+
+.svv-engine.v1 {
+  --flow: var(--series-2);
+  border-left: 1px solid var(--axis);
+}
+
+.svv-engine b {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1rem;
+}
+
+.svv-engine b::before {
+  content: "";
+  width: 0.7rem;
+  height: 0.7rem;
+  background: var(--flow);
+  border-radius: 2px;
+}
+
+.svv-engine svg {
+  display: block;
+  width: 96%;
+  max-width: 430px;
+  margin: 0.5rem auto 0;
+  font: 500 15.5px var(--display);
+  fill: var(--ink);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.svv-process { stroke: var(--axis); fill: var(--surface); stroke-width: 1.4; }
+
+.svv-wire {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.svv-wire-fill {
+  stroke: var(--flow);
+  stroke-width: 2.4;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+
+.svv-wire.active .svv-wire-fill { stroke-dashoffset: 0; }
+.svv-wire.active .svv-tip { stroke: var(--flow); }
+.svv-dot { fill: var(--flow); stroke: none; }
+.svv-plan { stroke: var(--flow); stroke-width: 4; stroke-linecap: round; }
+.svv-packet { offset-distance: 100%; offset-rotate: 0deg; }
+.svv-knockout { fill: var(--surface); }
+.svv-chip > path { stroke: var(--muted); stroke-width: 3; }
+.svv-chip > rect { fill: var(--surface); stroke: var(--muted); }
+.svv-chip .svv-core { fill: var(--axis); stroke: none; }
+.svv-chip.active > rect { stroke: var(--flow); }
+.svv-chip.active .svv-core { fill: var(--flow); stroke: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .svv-wire-fill { transition: stroke-dashoffset 450ms ease; }
+  .svv-packet { animation: svv-deliver 450ms ease; }
+  @keyframes svv-deliver { from { offset-distance: 0%; } }
+  .svv-chip .svv-core { transition: fill 180ms ease; }
+}
+
+@media (max-width: 740px) {
+  .svv-paths { grid-template-columns: 1fr; }
+  .svv-engine.v1 {
+    border-left: none;
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--axis);
+    margin-top: 0.7rem;
+  }
+  .svv-engine svg { width: 100%; max-width: 370px; }
+  .svv-engine b { font-size: 0.95rem; }
+  .svv-flow .viz-head { margin-bottom: 0.9rem; }
+  .svv-flow-key { gap: 0.75rem; }
+  .svv-flow .viz-title { font-size: 1rem; }
+}
