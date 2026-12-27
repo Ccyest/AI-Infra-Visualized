@@ -19,6 +19,12 @@ export const RL = {
 } satisfies Record<string, Localized>;
 
 export const BENCH = {
+  large: { zh: "≥16 卡配对", en: "Matched · 16+ GPUs" },
+  all: { zh: "全部", en: "All" },
+  matching: {
+    zh: "同模型、负载、硬件、卡数、并行配置、并发、精度、投机解码和 KV 卸载设置。两次测试的日期和软件版本可能不同。",
+    en: "Pairs match on model, workload, hardware, chip count, parallelism, concurrency, precision, speculative decoding and KV offload. Dates and software versions can differ.",
+  },
   model: { zh: "模型与负载", en: "Model and workload" },
   hw: { zh: "硬件", en: "Hardware" },
   config: { zh: "配置", en: "Configuration" },

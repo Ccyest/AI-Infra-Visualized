@@ -1,6 +1,6 @@
 ---
 title: "SGLang 和 vLLM 有什么区别？"
-description: "我平时做 SGLang 开发，经常被问到这个问题。我喜欢 SGLang，主要是因为调度策略改起来顺手，做 RL 时跟 Miles 配合得好。至于谁更快，得看跑什么模型、用什么卡。"
+description: "我平时做 SGLang 开发，经常有人问我该选哪个引擎。**做推理系统优化和大规模 MoE RL，我会明确选 SGLang。**"
 publishedDate: "2026-12-27"
 order: 14
 concepts: []
@@ -9,9 +9,9 @@ references:
   - label: "SGLang · Unified Radix Cache"
     url: "https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/"
   - label: "Miles · Rollout Routing Replay"
-    url: "https://github.com/radixark/miles/blob/main/docs/advanced/miles-router.md"
+    url: "https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/miles-router.md"
   - label: "Miles · P2P 权重传输"
-    url: "https://github.com/radixark/miles/blob/main/docs/advanced/p2p-weight-transfer.md"
+    url: "https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md"
   - label: "SemiAnalysis · InferenceX"
     url: "https://inferencex.semianalysis.com/"
 ---
@@ -20,30 +20,42 @@ import PrefixCacheViz from "../../../viz/sglang-vs-vllm/PrefixCacheViz";
 import RlLoopViz from "../../../viz/sglang-vs-vllm/RlLoopViz";
 import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
 
-## 调度策略
+## 引擎架构与大规模推理
 
-两个请求在排队，我想让命中前缀更长的那个先跑。SGLang 有现成的 `--schedule-policy lpm`。要把排队时间也算进去，我会从 [`schedule_policy.py`](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L815-L827) 里的排序逻辑改起。
+我觉得 SGLang 好改，主要是因为调度器做的决定很容易追到模型里。调度器把请求组成 `ScheduleBatch`，再由 [`TpModelWorker`](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L659-L726) 构造 `ForwardBatch`。每个请求复用了多长的前缀、新算的 KV 要写到哪，都能在这里看到。
 
-SGLang 用基数树存公共前缀，vLLM 按整块查哈希。假设两个请求的前 22 个 token 相同，SGLang 每页存 1 个 token，就能复用 22 个。把 SGLang 的页和 vLLM 的块都设成 16 个 token，**两边都只能复用 16 个**。
+vLLM V1 的 `EngineCore` 把这一轮能算的 token 分给 prefill 和 decode。Worker 根据 `SchedulerOutput` 增量更新 batch，不用每轮重建。
+
+比如我想让命中前缀更长的请求先跑，SGLang 里有现成的 `--schedule-policy lpm`。如果还想照顾排队太久的请求，我可以直接改[队列排序](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L815-L827)，模型代码不用动。
+
+SGLang 用基数树索引前缀，vLLM 按整块查哈希。两个请求哪怕前 22 个 token 完全相同，能复用多少还得看页大小。
 
 <PrefixCacheViz client:visible />
 
-## 用 Miles 训练 MoE
+我从 2026 年 12 月 27 日的 [InferenceX](https://inferencex.semianalysis.com/) 数据里筛出 13 组配置匹配的测试，都在 16～56 张 Blackwell GPU 上做 prefill 和 decode 分离。**SGLang 在 11 组里单卡输出吞吐更高，全部 13 组的提升中位数是 3.5%。**
 
-采样时，一个 token 选中了 2 号和 7 号专家。训练时重算这个 token 的 logprob，路由分数差一点，就可能选成 2 号和 8 号。
-
-两个引擎都能返回专家 ID。在 Miles 里打开[路由回放](https://github.com/radixark/miles/blob/main/docs/advanced/miles-router.md)，训练时就会按 SGLang 记录的 ID，再走一遍 2 号和 7 号专家。
-
-用 [P2P 同步权重](https://github.com/radixark/miles/blob/main/docs/advanced/p2p-weight-transfer.md)时，Miles 也直接复用 SGLang 的权重加载逻辑，给每张推理卡切好它需要的那一份。
-
-<RlLoopViz client:visible />
-
-## 谁跑得更快？
-
-[InferenceX](https://inferencex.semianalysis.com/api/v1/benchmarks?model=DeepSeek-V4.1-Flash) 上，DeepSeek-V4.1-Flash 在 GB300 上的单卡峰值吞吐，SGLang 高了 25.4%。但 SGLang 用了 32 张卡，vLLM 用了 30 张，并发也不同。
-
-同样用 30 张 GB300、并发 6,600 跑 AgentX，[SGLang](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51041441486/attempts/2) 的单卡输出吞吐比 [vLLM](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51224613589/attempts/1) **高 7.0%**，P95 首 token 延迟从 **15.21 秒降到 9.24 秒**。换成 4 张 H200、并发 16，vLLM 吞吐更高。
+比如用 30 张 GB300 跑 DeepSeek-V4.1-Flash，并发 6,600 时，[SGLang](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51041441486/attempts/2) 比 [vLLM](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51224613589/attempts/1) 单卡吞吐**高 7.0%**，P95 首 token 延迟从 **15.21 秒降到 9.24 秒**。
 
 <InferenceXBenchViz client:visible />
 
-自己改调度，或者用 Miles 做 MoE 训练，我会选 **SGLang**。给线上服务换引擎，我会先回放真实请求，看首 token 延迟达标时，每张卡每秒能处理多少请求。
+## 大规模 MoE 后训练
+
+做大规模 MoE RL，我会用 **SGLang + Miles**。训练时能复用采样时的专家路由，训完一轮也能更快地把新权重发给推理卡。
+
+比如一个 token 在采样时选了 2 号和 7 号专家。训练时重算 logprob，路由分数差一点，就可能选成 2 号和 8 号。开了[路由回放](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/miles-router.md)，Miles 直接用 SGLang 采样时记下的专家 ID。
+
+<RlLoopViz client:visible />
+
+同步权重时，Miles 复用 SGLang 的权重加载逻辑，按推理侧的并行方式切好权重。用 P2P 传输时，每张推理卡只接收自己需要的分片。
+
+[Miles 在 H100 上的测试](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results)中，两组都用 SGLang 采样。把 NCCL 广播换成 P2P，GLM-5 单次权重更新时间从 **58.30 秒降到 8.48 秒**，Kimi-K2 从 **53.28 秒降到 7.23 秒**。
+
+## 本地跑模型
+
+本地跑开源项目，**vLLM 往往更省事**。它起步早，现成的集成也多。比如用 [TRL](https://huggingface.co/docs/trl/en/vllm_integration) 跑 GRPO，开 `use_vllm=True` 就能在同一组 GPU 上训练和采样。
+
+[vLLM](https://pypi.org/project/vllm/#history) 在 2023 年 6 月就发了 PyPI 包，比 [SGLang](https://pypi.org/project/sglang/#history) 早七个月。截至 2026 年 12 月 27 日，GitHub 上打了 [`vllm`](https://github.com/topics/vllm) 标签的公开仓库有 **5,768** 个，打了 [`sglang`](https://github.com/topics/sglang) 的有 **833** 个。
+
+SGLang 也在追。比如 [LLaMA-Factory](https://github.com/hiyouga/LlamaFactory/blob/6f0ec85c4aca070985c00aaf9f4984f6d84bc759/README.md) 在 2024 年 3 月接入 vLLM，2025 年 3 月接入 SGLang。现在用它微调完模型，设一下 `infer_backend: sglang` 就能试。
+
+**做推理系统优化和大规模 MoE RL，我的首选还是 SGLang。**
