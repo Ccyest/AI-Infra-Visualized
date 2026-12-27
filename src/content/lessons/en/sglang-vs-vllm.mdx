@@ -1,152 +1,49 @@
 ---
-title: "SGLang vs. vLLM: Architecture, RL Co-Design, Live Benchmarks, and Trade-Offs"
-description: "An evidence-based engineering comparison of SGLang and vLLM V1 as of late 2026, grounded in upstream source code and live SemiAnalysis InferenceX benchmarks.\n1. SGLang keeps its runtime explicit—stateless ForwardBatch packets, Breakable CUDA Graph (521 lines), RadixAttention, and an 8,095-line mini-sglang reference—making custom kernels, scheduling, and MoE RL co-design with Miles markedly lighter.\n2. vLLM V1 brings genuine strengths of its own: a unified token-budget EngineCore, zero-file Hugging Face model fallback, out-of-tree hardware plugins, default integration in TRL/OpenRLHF, and deep K8s/enterprise ecosystem coverage.\n3. Live InferenceX runs show real back-and-forth results: SGLang leads rack-scale Blackwell PD-disaggregated serving, while vLLM leads or ties on several single-node Hopper, ROCm MI355X, and TPUv7 configurations."
+title: "SGLang vs. vLLM: What’s the difference?"
+description: "I work on SGLang, and I get this question a lot. I like how easy it is to change the scheduler and how well SGLang works with Miles for RL. Which engine is faster depends on the model and the GPUs."
 publishedDate: "2026-12-27"
 order: 14
 concepts: []
 tryOnSglang: "https://github.com/sgl-project/sglang"
 references:
-  - label: "SemiAnalysis InferenceX Live Benchmarks"
+  - label: "SGLang · Unified Radix Cache"
+    url: "https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/"
+  - label: "Miles · Rollout Routing Replay"
+    url: "https://github.com/radixark/miles/blob/main/docs/advanced/miles-router.md"
+  - label: "Miles · P2P weight transfer"
+    url: "https://github.com/radixark/miles/blob/main/docs/advanced/p2p-weight-transfer.md"
+  - label: "SemiAnalysis · InferenceX"
     url: "https://inferencex.semianalysis.com/"
-  - label: "SGLang GitHub Repository"
-    url: "https://github.com/sgl-project/sglang"
-  - label: "Mini-SGLang: Compact Reference Runtime"
-    url: "https://github.com/sgl-project/mini-sglang"
-  - label: "Miles: High-Performance RL Framework Co-Designed with SGLang"
-    url: "https://github.com/radixark/miles"
-  - label: "LMSYS Blog: Advanced CUDA Graph Techniques in SGLang"
-    url: "https://www.lmsys.org/blog/2026-08-17-advanced-cuda-graph/"
 ---
 
-import ArchPipelineViz from "../../../viz/sglang-vs-vllm/ArchPipelineViz";
-import CodeTouchpointViz from "../../../viz/sglang-vs-vllm/CodeTouchpointViz";
 import PrefixCacheViz from "../../../viz/sglang-vs-vllm/PrefixCacheViz";
 import RlLoopViz from "../../../viz/sglang-vs-vllm/RlLoopViz";
 import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
 
-## Background
+## The scheduler
 
-Engineers building LLM serving or post-training infrastructure ask one question constantly: **what is the actual difference between SGLang and vLLM today?**
+Two requests are waiting. I want to run the one with the longer cached prefix first. In SGLang I can try that with `--schedule-policy lpm`. To change the ordering, I’d start in [`schedule_policy.py`](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L815-L827).
 
-Among engineers who work inside SGLang daily, the short answer usually comes down to three points: SGLang's codebase is lighter and easier to modify; its post-training stack co-designs tightly with RL frameworks like [Miles](https://github.com/radixark/miles) and [slime](https://github.com/THUDM/slime); and its throughput often comes out ahead. Those three points capture real engineering choices, yet they leave half the picture missing. Over 2025 and 2026, [vLLM](https://github.com/vllm-project/vllm) completed its V1 runtime rewrite, built an out-of-tree plugin ecosystem for non-CUDA silicon, and became a foundational component in projects such as [Hugging Face TRL](https://github.com/huggingface/trl) and [llm-d](https://github.com/llm-d/llm-d).
-
-Rather than repeating folklore from older 2024 comparisons, this post checks all four dimensions against primary evidence as of December 2026: upstream source trees (`sgl-project/sglang` vs. `vllm-project/vllm`), RL weight-sync and router implementations, live [SemiAnalysis InferenceX](https://inferencex.semianalysis.com/) API data across flagship models and eight accelerator families, and the concrete scenarios where vLLM is the better choice.
-
-## Runtime and Code Architecture
-
-### Codebase footprint and process model
-
-At the repository level (snapshot `2026-12-27`), `vllm/` contains **4,216 Python files** (~65.3 MB of source, including 1,480 files under `models/`, 918 under `model_executor/`, and 533 under `v1/`). SGLang's core runtime `python/sglang/srt/` contains **2,940 Python files** (~51.5 MB, with 564 in `layers/`, 382 in `models/`, 262 in `mem_cache/`, and 91 in `managers/`). Just as important for onboarding, the SGLang team maintains [`mini-sglang`](https://github.com/sgl-project/mini-sglang): **90 Python files totaling 8,095 lines** that preserve SGLang's exact runtime split—`TokenizerManager` over ZMQ, overlap `Scheduler`, `RadixCache`, and `ModelRunner`—so engineers can prototype scheduling or cache ideas before touching the full production tree.
-
-Both engines now isolate tokenization and HTTP handling from the GPU scheduling loop via ZeroMQ, and both overlap CPU scheduling with GPU execution. Underneath that surface similarity, they organize batch state and scheduling phases differently:
-
-| Architectural Dimension | SGLang (`python/sglang/srt`) | vLLM V1 (`vllm/v1`) |
-| --- | --- | --- |
-| **Frontend & Detokenization** | `TokenizerManager` handles HTTP/tokenization (plus raw token-ID TITO sessions) over ZMQ | Scale-out `AsyncLLM` + `Processor` + streaming `OutputProcessor` detokenization outside `EngineCore` |
-| **Scheduling Abstraction** | Explicit prefill/extend vs. decode queues in `Scheduler` (`event_loop_overlap`) + LPM cache ordering | Single unified `token_budget` in `v1/core/sched/scheduler.py`; no separate prefill/decode phase |
-| **Worker State Passing** | Stateless per-step `ForwardBatch` packet passed explicitly into `model.forward` | Incremental `SchedulerOutput` state diffs mutating a persistent `InputBatch` on the worker |
-| **Default Graph Execution** | Breakable CUDA Graph (`@eager_on_graph`, 521 lines) + full prefill CUDA Graph | `@support_torch_compile` Dynamo FX trace split into piecewise CUDA Graphs (~1,771 lines) |
-| **Prefix Cache Structure** | Variable-span `UnifiedRadixCache` tree + optional Rust `TreeCore` | Fixed 16-token chained `SHA-256` / `xxhash` flat block table (`Automatic Prefix Caching`) |
-| **Hardware Extensibility** | Primarily in-tree backends under `srt/hardware_backend/` | Out-of-tree Python `entry_points` (`vllm.platform_plugins`, `general_plugins`) |
-
-<ArchPipelineViz client:visible lang="en" />
-
-SGLang's `event_loop_overlap` in `managers/scheduler.py` prepares metadata for batch $N+1$ on the CPU while `TpModelWorker` executes batch $N$ on a dedicated `forward_stream`, passing a self-contained `ForwardBatch` into the model each step. Because `ForwardBatch` carries explicit tensor views rather than mutating hidden worker state via diffs, reading a single step from `scheduler.py` into `model_runner.py` is straightforward.
-
-vLLM V1 (`vllm/v1/engine/core.py`) optimizes for a different goal: minimizing per-step Python IPC and unifying feature combinations. In V1, every request simply tracks `num_computed_tokens` against `num_tokens_with_spec`. A single `token_budget` allocates tokens across prefill chunks, decode steps, and speculative tokens in one pass, and `SchedulerOutput` sends only incremental diffs to a persistent GPU-side `InputBatch`. Combined with moving streaming detokenization into scale-out API servers, V1 keeps `EngineCore` lean under high request fan-out—at the cost of tighter state coupling whenever you change how batch state is updated across steps.
-
-### Secondary development: why SGLang feels lighter—and where vLLM saves work
-
-"Which codebase is easier to modify?" depends on what you are changing. Inspecting both trees across four common tasks shows a clear split:
-
-<CodeTouchpointViz client:visible lang="en" />
-
-**Where SGLang is lighter to hack on:** 1. **Custom kernels and CUDA Graphs.** SGLang relies heavily on custom CUDA, Triton, and JIT kernels. In compiler-based piecewise capture (the default `torch.compile` route in vLLM V1 and SGLang's older `tc_piecewise`), non-PyTorch ops must be registered via `torch.library` alongside symbolic meta-tensor `fake_impl` functions, and tensors crossing split points must be representable in FX. SGLang's **Breakable CUDA Graph (BCG)** (`#19102`, `#22218`) drops the compiler phase: decorating an incompatible function with `@eager_on_graph` closes the active graph segment during runtime capture, runs the eager op, copies its result into a fixed-address boundary buffer, and opens the next segment. BCG takes **521 lines versus 1,771 lines**, builds prefill graphs **3.8–5.2× faster**, and runs prefill **1.70× faster than eager**. 2. **Inline model execution.** Comparing `qwen3.py` across both repos illustrates their philosophies: SGLang's `srt/models/qwen3.py` (**1,004 lines**) writes hardware-specific fast paths—such as JIT QK-norm-RoPE fusions and FP8/FP4 quantization branches—directly inside the file. When optimizing a frontier model on Day 0, you edit the exact Python lines that run on the GPU without tracing through framework mixins or compiler passes.
-
-**Where vLLM V1 saves engineering effort:** 1. **Day-0 standard Hugging Face model support.** vLLM's `qwen3.py` is half the length (**508 lines**) thanks to declarative mixins (`AutoWeightsLoader`, `SupportsLoRA`, `SupportsPP`). Better yet, [`vllm/model_executor/models/transformers/`](https://docs.vllm.ai/en/latest/models/supported_models/) wraps arbitrary compatible `transformers` models automatically, injecting PagedAttention and RMSNorm/QKV/MoE fusers so standard architectures run with **zero custom model files**. 2. **Out-of-tree hardware plugins.** Through Python `entry_points` (`vllm.platform_plugins`), vendor teams ship [`vllm-ascend`](https://github.com/vllm-project/vllm-ascend), [`vllm-metal`](https://github.com/vllm-project/vllm-metal), AWS Trainium (`vllm-neuron`), and TPU backends in separate repositories on independent release schedules without patching upstream `vllm`.
-
-### Prefix caching: RadixTree vs. hashed blocks
-
-Prefix reuse is another area where the two engines pick fundamentally different data structures:
+SGLang stores shared prefixes in a radix tree. vLLM looks up full blocks by hash. With 22 shared tokens, SGLang can reuse all 22 at one token per page. Set both page and block sizes to 16 and **both engines reuse 16**.
 
 <PrefixCacheViz client:visible lang="en" />
 
-SGLang's **Unified Radix Cache** (`srt/mem_cache/unified_radix_cache.py`, with an optional Rust `TreeCore` backend in `#32710`) stores cached KV indices in an explicit radix tree whose edges span arbitrary token lengths: - **Sub-block reuse:** When two agent branches share a 22-token system preamble under a 16-token page size, SGLang splits the radix edge at token 22 and reuses all 22 tokens. - **Topology-aware scheduling and eviction:** Each node tracks `lock_ref` and last-access timestamps. Eviction pops unlocked leaves (`lock_ref == 0`) first so shared system prompts and repository contexts stay resident, while `--schedule-policy lpm` (Longest Prefix Match) groups requests sharing deep subtrees into the same batch. - **Hybrid model coordination:** Unified Radix Cache attaches `FULL`, `SWA` (sliding-window), and `MAMBA` recurrent state slots to the same tree so hybrid linear-attention models compute safe reuse prefixes in one traversal.
+## MoE training with Miles
 
-vLLM V1's **Automatic Prefix Caching (APC)** (`vllm/v1/core/kv_cache_utils.py`) divides prompts into fixed-size blocks (16 tokens by default) and chains cryptographic `SHA-256` or fast `xxhash` digests (`h_i = H(h_{i-1}, tokens_i)`) inside a flat hash table: - **Zero tree-maintenance overhead:** Lookups and insertions are flat $O(1)$ hash operations with no edge splitting or parent pointer updates. Partial tail blocks shorter than 16 tokens are not hashed until filled. - **Stateless distributed KV routing:** Because `sha256_cbor` (`ExternalBlockHash`) is deterministic given a cluster seed, an external gateway such as [`llm-d`](https://github.com/llm-d/llm-d) can hash an incoming prompt and match `KVEvents` published by dozens of vLLM pods without maintaining a stateful distributed radix tree.
+During rollout, a token goes to experts 2 and 7. When the trainer recomputes its log probability, a small difference in router scores can send it to experts 2 and 8.
 
-## Post-Training, RL, and Broader Ecosystem
+Both engines can return expert IDs. With [routing replay](https://github.com/radixark/miles/blob/main/docs/advanced/miles-router.md) enabled, Miles uses the IDs from SGLang to route the token through experts 2 and 7 again during training.
 
-By late 2026, both engines ship core lifecycle hooks required by modern RL loops. SGLang provides `pause_generation` / `continue_generation` and tag-based memory offloading (`release_memory_occupation` via `torch_memory_saver`), and vLLM V1 (`vllm/v1/engine/async_llm.py`) likewise provides `pause_generation(mode="abort"|"wait"|"keep")`, `sleep(level=1|2)` via `CuMemAllocator`, and selective `wake_up(tags=["weights"|"kv_cache"])`. The real divergence lies in **how deeply the inference runtime co-designs with frontier MoE RL trainers** versus **how broadly it plugs into general community frameworks**.
+For [P2P weight updates](https://github.com/radixark/miles/blob/main/docs/advanced/p2p-weight-transfer.md), Miles reuses SGLang’s weight loader to prepare the shard each inference GPU needs.
 
 <RlLoopViz client:visible lang="en" />
 
-### SGLang + Miles / slime co-design
+## Inference performance
 
-SGLang co-evolves directly with [`Miles`](https://github.com/radixark/miles) (forked from and developed alongside [`THUDM/slime`](https://github.com/THUDM/slime)), targeting three pain points that surface in large-scale FP8/FP4 MoE reinforcement learning:
+On [InferenceX](https://inferencex.semianalysis.com/api/v1/benchmarks?model=DeepSeek-V4.1-Flash), SGLang’s peak throughput per GPU for DeepSeek-V4.1-Flash was 25.4% higher on GB300. SGLang used 32 GPUs and vLLM used 30, at different concurrency levels.
 
-1. **Four native hot-weight update paths and zero-storage `ModelReplica` P2P RDMA.** Alongside `update_weights_from_disk`, NCCL `from_distributed`, `FlattenedTensorBucket` `from_tensor`, and zero-copy CUDA IPC (`from_ipc`), Miles adds `--update-weight-transfer-mode p2p`. Each training rank instantiates a zero-HBM `meta`-device SGLang `ModelReplica` in-process, runs SGLang's exact `weight_loader` and quantization layout postprocessing—including Blackwell TensorRT-LLM MoE expert permutations, UE8M0 scales, and speculative MTP draft weights—and writes shards peer-to-peer over Mooncake or NIXL RDMA directly into SGLang GPU buffers. That eliminates cross-cluster NCCL gather/broadcast bottlenecks and updates 1T-parameter models in seconds.
-2. **Rollout Routing Replay (R3).** In MoE RL under FP8 or FP4, tiny numerical differences between inference kernels and Megatron training kernels frequently flip top-$k$ router gates near decision boundaries, spiking importance-sampling ratios. With `enable_return_routed_experts` (and zstd encoding), SGLang captures exact `(seq_len - 1, num_layers, top_k)` expert IDs during rollout—correctly slicing `routed_experts_start_len` even when multi-turn requests retract and regenerate—so the trainer replays identical expert assignments during backward passes.
-3. **Token-In-Token-Out (TITO) sessions and `batch_invariant_ops`.** Passing chat strings across multi-turn tool loops often causes detokenize/retokenize boundary drift (`token_ids != tokenize(detokenize(token_ids))`), silently corrupting log-probabilities. Miles's TITO session server keeps canonical token IDs end-to-end and pairs with SGLang's batch-invariant kernels for bitwise-aligned true on-policy training.
-
-### vLLM's RL footprint and enterprise ecosystem
-
-Conversely, vLLM holds clear ecosystem advantages across general post-training libraries, heterogeneous hardware, and enterprise Kubernetes platforms:
-
-- **Default rollout backend in mainstream RL libraries:** Hugging Face [`TRL`](https://github.com/huggingface/trl) (`GRPOTrainer` and `AsyncGRPOTrainer`) and [`OpenRLHF`](https://github.com/OpenRLHF/OpenRLHF) integrate vLLM as their primary rollout engine out of the box, while [`verl`](https://github.com/volcengine/verl) supports both vLLM and SGLang as co-first-class backends under its 3D-HybridEngine. For standard dense or moderate-scale GRPO pipelines, vLLM works with minimal setup.
-- **Broadest model, modality, and quantization surface:** Beyond 200+ native architectures and the generic `transformers` backend, vLLM natively serves embeddings, ColBERT token-level late interaction, cross-encoder rerankers, Whisper speech transcription, [`vllm-omni`](https://github.com/vllm-project/vllm-omni) multimodal generation, and [`llm-compressor`](https://github.com/vllm-project/llm-compressor) (`compressed-tensors`) quantization pipelines.
-- **Enterprise governance and Kubernetes stack:** Hosted under the PyTorch Foundation (99.7k GitHub stars, 26.9k forks), vLLM anchors [`production-stack`](https://github.com/vllm-project/production-stack), [`aibrix`](https://github.com/vllm-project/aibrix), [`semantic-router`](https://github.com/vllm-project/semantic-router), KServe, Red Hat OpenShift AI, and Google Cloud GKE Reference Architectures. While CNCF [`llm-d`](https://github.com/llm-d/llm-d) v1.0 supports both vLLM and SGLang, its longest-running upstream container images and KV-event routing guides remain vLLM-first.
-
-## Inference Performance on Live Benchmarks
-
-To avoid cherry-picking a single curve, we queried the official [SemiAnalysis InferenceX v1 API](https://inferencex.semianalysis.com/) (`2026-12-27` snapshot, covering verified submissions through `2026-12-25`). InferenceX separates synthetic fixed-length **`single_turn`** sweeps (such as `8K/1K`) from **`agentic_traces` (AgentX)**, which replay multi-turn tool-use trajectories with heavy prefix reuse and bursty context growth.
-
-Explore the live Pareto frontiers across six flagship model workloads and nine accelerator platforms below:
+Compare the [SGLang](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51041441486/attempts/2) and [vLLM](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51224613589/attempts/1) AgentX runs on 30 GB300s at a concurrency of 6,600. SGLang delivered **7.0% more output tokens per GPU per second**. P95 time to first token was **9.24 s vs. 15.21 s**. On four H200s at a concurrency of 16, vLLM delivered more throughput.
 
 <InferenceXBenchViz client:visible lang="en" />
 
-### Where SGLang leads
-
-Across **rack-scale NVIDIA Blackwell prefill-decode disaggregated (`PD-disagg`) deployments**—where `dynamo-sglang` combines wide expert parallelism, DeepEP/NVLink fabric routing, native MTP/`DSpark` speculative decoding, and hierarchical KV offloading—SGLang consistently sets the upper frontier:
-
-- **`DeepSeek-V4.1-Flash` (`agentic_traces`, FP4, native `DSpark`):** On **GB300**, `dynamo-sglang` reaches **19,874.7 tok/s/GPU** vs. `dynamo-vllm`'s **15,844.4** (**+25.4%**; at matched 30-chip `conc=6600`, SGLang still leads **16,956.8 vs. 15,844.4**, +7.0% with higher user interactivity). SGLang also leads **GB200** 36-chip disagg (**16,352.7 vs. 13,353.5**, **+22.5%**), **B300** matched 18-chip disagg (**14,938.7 vs. 13,908.5**, **+7.4%**), and 4-chip **`TPUv7`** aggregated MTP (**3,176.3 vs. 2,472.0**, **+28.5%**).
-- **`DeepSeek-V4-Pro` (`single_turn` 8K/1K, FP4, PD-disagg):** SGLang leads across all four Blackwell platforms: **9,143.6 vs. 5,623.8 (1.63×)** on **GB300**, **5,363.5 vs. 4,173.6 (1.29×)** on **GB200**, **4,983.0 vs. 2,620.7 (1.90×)** on **B300**, and **4,325.5 vs. 1,523.4 (2.84×)** on **B200**, plus **1,228.6 vs. 206.1** on **MI355X** AgentX (`mori-sglang` 16-chip disagg; 8-chip agg SGLang also reaches **637.3**).
-- **`MiniMax-M3.1-Flash` (`agentic_traces`, FP4, native `DSpark`):** Under matched chip counts and PD-disagg configs, SGLang leads **GB300** (**2,684.4 vs. 2,583.2**), **GB200** (**2,017.1 vs. 1,701.2**, **+18.6%**), and **B300** (**2,588.9 vs. 2,131.8**, **+21.4%**).
-
-### Where vLLM leads or ties
-
-The same live dataset refutes any claim that SGLang wins every cell. vLLM V1's `torch.compile` fusions, Hopper FP4/FP8 kernels, and AMD AITER integrations win or tie several important configurations:
-
-- **Single-node Hopper (`H200` / `H100`) on `DeepSeek-V4.1-Flash` AgentX:** On 4×H200 (FP4, aggregated, offload off), vLLM reaches **599.6 tok/s/GPU** (`conc=64`) and **176.2 tok/s/GPU at 234.2 tok/s/user** (`conc=16`) versus SGLang's **154.5 tok/s/GPU at 139.5 tok/s/user** (`conc=16`). On 8×H100, vLLM leads **147.2 vs. 21.5 tok/s/GPU**; on 8×B200 aggregated, both engines are effectively tied (**2,926.9** vLLM vs. **2,820.1** SGLang).
-- **Specific AMD `MI355X` and `GB200` slices:** On matched 4×MI355X `MiniMax-M3.1-Flash` AgentX, vLLM leads **1,049.9 vs. 654.2 tok/s/GPU (1.61×)**; on `DeepSeek-V4.1-Flash` MI355X, vLLM's 8-GPU run reaches **5,000.0 tok/s/GPU** vs. SGLang's 2-GPU **2,918.5**. On `DeepSeek-V4-Pro` **GB200** AgentX, `dynamo-vllm` leads **1,597.2 vs. 1,098.3 (1.45×)**, and on `GLM-5.4` **B300** FP8 AgentX, vLLM leads **197.4** (offload on) / **96.5** (offload off) vs. SGLang's **63.2**.
-
-### Non-apples-to-apples caveats
-
-Reading public leaderboards responsibly requires flagging three configuration boundaries before drawing engine-level conclusions:
-
-1. **Different speculative drafters (`Kimi-K3.1-Pro`):** On `Kimi-K3.1-Pro` AgentX, SGLang submissions pair with **`DFlash`** (`Kimi-K3.1-Dflash2-Preview-v2`, a block-diffusion drafter) while vLLM pairs with **`DSpark`** (`Kimi-K3.1-Pro-DSpark`). SGLang leads **GB300** (**1,035.6 vs. 848.1**, +22.1%) and **GB200** (**360.1 vs. 349.2**), and **VR200** is a near-tie (**2,455.8 vs. 2,535.6**), whereas vLLM leads **B300** (`477.4` on 72 chips vs. `205.5` on 16 chips) and **B200** (`96.7` offload on vs. `51.9` offload off). Those numbers measure **engine + drafter + cluster topology** together, not the bare runtime in isolation.
-2. **Disaggregated vs. aggregated topology mismatches:** On `MiniMax-M3.1-Flash` **B200**, vLLM's peak (**1,648.2**) comes from a 16-GPU PD-disagg deployment while SGLang's submission (**649.3**) is a 4-GPU single-node aggregated run; on matched 4×B200 aggregated runs, SGLang is **649.3** vs. vLLM's **621.4**. Likewise on `Kimi-K3.1-Pro` **MI355X**, vLLM's **317.1** uses 40-GPU disagg whereas on matched 8×MI355X aggregated runs SGLang leads **208.7 vs. 156.4**.
-3. **Complementary accelerator coverage:** On `Qwen-3.5-397B-A17B`, SGLang covers the entire GPU matrix (up to **4,286.2 tok/s/GPU** AgentX and **5,604.6** 8K/1K on GB300), while `llmd-vllm` provides the **28-chip `TPUv7`** disagg run (**1,931.7 tok/s/GPU**). vLLM also contributes the sole AWS Trainium3 (`trn3`) runs on `GLM-5.2`.
-
-## Summary: vLLM's Real Advantages and How to Choose
-
-Stepping back from individual benchmarks, **vLLM holds five concrete, verifiable advantages over SGLang today**:
-
-1. **Zero-file Day-0 breadth and non-generative tasks:** Its generic `transformers` backend, declarative model mixins, 200+ native architectures, and built-in pooling/embedding/reranker/Whisper/Omni pipelines cover long-tail enterprise workloads with minimal custom code.
-2. **Out-of-tree multi-vendor hardware plugin system:** Silicon teams maintain Ascend, Trainium, TPU, Intel XPU/Gaudi, IBM Spyre, and Apple Metal backends via `entry_points` without forking upstream core files.
-3. **Turnkey community RL integration:** Out-of-the-box support as the default sampler in Hugging Face `TRL` and `OpenRLHF` (plus co-equal support in `verl`) lowers friction for standard GRPO/PPO workflows.
-4. **Stateless block-hash routing and K8s enterprise maturity:** Seeded `SHA-256` block hashes (`KVEvents`) pair cleanly with stateless cluster routers, backed by PyTorch Foundation governance, Red Hat / Google Cloud commercial support, KServe, and `llm-d`.
-5. **Strong single-node Hopper and specific ROCm kernels:** On several aggregated 4×H200, 8×H100, and MI355X workloads, vLLM V1's compiled graph and vendor kernel integrations currently deliver higher per-GPU throughput.
-
-Use the decision matrix below to match the engine to your workload:
-
-| Primary Workload / Constraint | Recommended Engine | Decisive Technical Reason |
-| --- | --- | --- |
-| **Rack-scale Blackwell MoE serving (`GB300`/`GB200`/`B300`, PD-disagg + EP)** | **SGLang** | Consistently higher throughput/interactivity frontier via wide EP, NVLink/DeepEP disagg, BCG, and HiCache |
-| **Frontier MoE post-training / async agentic RL** | **SGLang (+ Miles / slime)** | In-process `meta` `ModelReplica` P2P RDMA weight sync, Rollout Routing Replay (R3), and TITO zero-drift token sessions |
-| **Deep secondary development (custom kernels, new cache/scheduler policies)** | **SGLang** | Explicit `ForwardBatch`, 521-line `@eager_on_graph` BCG without FX `fake_impl` tax, and 8,095-line `mini-sglang` |
-| **Multi-branch agents with unaligned shared prefixes or hybrid Mamba/SWA** | **SGLang** | Token-aligned RadixTree edge splitting, unlocked-leaf eviction, LPM scheduling, and unified hybrid state slots |
-| **Long-tail Hugging Face models, embeddings, rerankers, or Whisper audio** | **vLLM** | Zero-file `--model-impl transformers` fallback plus native pooling, reranking, and transcription endpoints |
-| **Non-NVIDIA silicon (`Ascend`, `Trainium`, `XPU`, `Spyre`) or out-of-tree plugins** | **vLLM** | Mature `vllm.platform_plugins` entry-point architecture and vendor-maintained plugin repositories |
-| **Standard dense/medium GRPO in `TRL` / `OpenRLHF`** | **vLLM** | Default upstream integration, extensive community recipes, and V1 `sleep(level=1|2)` lifecycle hooks |
-| **Standardized enterprise K8s (`OpenShift AI`, `GKE`, `KServe`, `llm-d`) or single-node `H200`** | **vLLM** (or benchmark both) | PyTorch Foundation governance, stateless `SHA-256` `KVEvents` routing, and strong single-node Hopper FP4/FP8 performance |
+I’d pick **SGLang** for work on the scheduler or MoE training with Miles. For an existing service, I’d replay its own traffic and compare throughput at the same time-to-first-token target.

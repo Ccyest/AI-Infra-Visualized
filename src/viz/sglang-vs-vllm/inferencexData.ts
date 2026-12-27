@@ -1,982 +1,370 @@
-/**
- * Live SemiAnalysis InferenceX v1 benchmark dataset snapshot (queried 2026-12-27,
- * covering verified benchmark runs up to 2026-12-25).
- * Source endpoint: https://inferencex.semianalysis.com/api/v1/benchmarks?model=<MODEL>
- */
+// InferenceX v1 snapshot, 2026-12-27. Each pair is [SGLang, vLLM].
+// Match within workload, hardware and serving stack (e.g. Dynamo) on topology,
+// physical_chips, conc, precision, disagg, offload_mode, kv_offloading,
+// spec_method, spec_algorithm and spec_draft_model. Keep the highest
+// output_tput_per_gpu per engine. Peaks are unconstrained within workload/hardware.
+// Matches are sorted by the lower of the two throughputs, descending.
 
-export type WorkloadKey =
-  | "dsv41_agentx"
-  | "dsv4_8k1k"
-  | "dsv4_agentx"
-  | "kimi_k31_agentx"
-  | "minimax_m31_agentx"
-  | "qwen35_agentx";
-
-export type HardwareKey =
-  | "gb300"
-  | "gb200"
-  | "b300"
-  | "b200"
-  | "h200"
-  | "h100"
-  | "mi355x"
-  | "tpuv7"
-  | "vr200";
-
-export interface BenchPoint {
-  conc: number;
-  /** Output throughput per chip (tok/s/GPU) */
-  out: number;
-  /** Interactivity per user (tok/s/user) */
-  intv: number;
-  /** Input throughput per chip (tok/s/GPU) */
-  inp: number;
-  fw: string;
-  prec: string;
-  disagg: boolean;
-  spec: string;
-  draft: string;
-  off: string;
-  chips: number;
-  date: string;
-}
-
-export interface HardwareSlice {
-  sglangPeak: BenchPoint | null;
-  vllmPeak: BenchPoint | null;
-  sglangFront: BenchPoint[];
-  vllmFront: BenchPoint[];
-}
-
-export const HW_LABELS: Record<HardwareKey, string> = {
-  gb300: "GB300",
-  gb200: "GB200",
-  b300: "B300",
-  b200: "B200",
-  h200: "H200",
-  h100: "H100",
-  mi355x: "MI355X",
-  tpuv7: "TPUv7",
-  vr200: "VR200",
+export const WORKLOADS = {
+  dsv41_agentx: "DeepSeek-V4.1-Flash · AgentX",
+  dsv4_8k1k: "DeepSeek-V4-Pro · 8K/1K",
+  dsv4_agentx: "DeepSeek-V4-Pro · AgentX",
+  minimax_m31_agentx: "MiniMax-M3.1-Flash · AgentX",
+  kimi_k31_agentx: "Kimi-K3.1-Pro · AgentX",
+  qwen35_agentx: "Qwen-3.5-397B-A17B · AgentX",
 };
 
-export const INFERENCEX_DATA: Record<WorkloadKey, Partial<Record<HardwareKey, HardwareSlice>>> = {
-  dsv41_agentx: {
-    gb300: {
-      sglangPeak: {"conc": 9000, "out": 19874.7, "intv": 129.4, "inp": 2690036, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-23"},
-      vllmPeak: {"conc": 6600, "out": 15844.4, "intv": 148.4, "inp": 2488689, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 30, "date": "2026-12-23"},
-      sglangFront: [
-        {"conc": 9000, "out": 19874.7, "intv": 129.4, "inp": 2690036, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-23"},
-        {"conc": 7600, "out": 18888.5, "intv": 137.4, "inp": 2609019, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-23"},
-        {"conc": 6600, "out": 16956.8, "intv": 159.0, "inp": 2695516, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 30, "date": "2026-12-23"},
-        {"conc": 10288, "out": 13974.7, "intv": 214.1, "inp": 2623866, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 56, "date": "2026-12-23"},
-        {"conc": 4000, "out": 5942.3, "intv": 344.8, "inp": 2269653, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 44, "date": "2026-12-23"},
-        {"conc": 1200, "out": 1844.4, "intv": 401.6, "inp": 2125525, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 36, "date": "2026-12-23"},
-        {"conc": 32, "out": 344.6, "intv": 724.6, "inp": 61700, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 8, "out": 122.0, "intv": 934.6, "inp": 18190, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 4, "out": 76.2, "intv": 970.9, "inp": 11150, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 1, "out": 28.4, "intv": 1408.5, "inp": 4365, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-23"},
-      ],
-      vllmFront: [
-        {"conc": 6600, "out": 15844.4, "intv": 148.4, "inp": 2488689, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 30, "date": "2026-12-23"},
-        {"conc": 10288, "out": 13347.2, "intv": 203.3, "inp": 2476549, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 56, "date": "2026-12-23"},
-        {"conc": 3200, "out": 4722.0, "intv": 340.1, "inp": 2167256, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 42, "date": "2026-12-23"},
-        {"conc": 48, "out": 611.9, "intv": 469.5, "inp": 93228, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-        {"conc": 32, "out": 385.1, "intv": 588.2, "inp": 65550, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-        {"conc": 24, "out": 287.1, "intv": 666.7, "inp": 49190, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-        {"conc": 16, "out": 199.0, "intv": 746.3, "inp": 30667, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-        {"conc": 10, "out": 150.6, "intv": 793.7, "inp": 21200, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-        {"conc": 4, "out": 75.9, "intv": 840.3, "inp": 11085, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 4, "out": 71.8, "intv": 869.6, "inp": 10552, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-        {"conc": 1, "out": 51.0, "intv": 900.9, "inp": 8139, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-      ],
+export type WorkloadKey = keyof typeof WORKLOADS;
+
+export interface BenchPoint {
+  id: string;
+  out: number;
+  intv: number;
+  p95: number | null;
+  fw: string;
+  prec: string;
+  parallel: string;
+  chips: number;
+  conc: number;
+  spec: string;
+  draft: string | null;
+  off: string;
+  date: string;
+  run: string | null;
+}
+
+export type Pair = [BenchPoint | null, BenchPoint | null];
+
+interface HardwareSlice {
+  peaks: Pair;
+  matches: [BenchPoint, BenchPoint][];
+}
+
+export const INFERENCEX_DATA: Record<WorkloadKey, Record<string, HardwareSlice>> =
+{
+  "dsv41_agentx": {
+    "gb300": {
+      "peaks": [{"id": "450390", "out": 19874.7048, "intv": 129.366, "p95": 16.27262, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "8xDEP2+1xDEP16", "chips": 32, "conc": 9000, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51041441486/attempts/2"}, {"id": "450450", "out": 15844.3592, "intv": 148.368, "p95": 15.20942, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "7xDEP2+1xDEP16", "chips": 30, "conc": 6600, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51224613589/attempts/1"}],
+      "matches": [
+        [{"id": "450377", "out": 16956.8359, "intv": 158.983, "p95": 9.23748, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "7xDEP2+1xDEP16", "chips": 30, "conc": 6600, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51041441486/attempts/2"}, {"id": "450450", "out": 15844.3592, "intv": 148.368, "p95": 15.20942, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "7xDEP2+1xDEP16", "chips": 30, "conc": 6600, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51224613589/attempts/1"}],
+        [{"id": "450370", "out": 13974.6633, "intv": 214.133, "p95": 8.10094, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "12xDEP2+1xDEP32", "chips": 56, "conc": 10288, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51041441486/attempts/2"}, {"id": "450442", "out": 13347.1596, "intv": 203.252, "p95": 10.74481, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "12xDEP2+1xDEP32", "chips": 56, "conc": 10288, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51224613589/attempts/1"}],
+        [{"id": "450371", "out": 344.6184, "intv": 724.638, "p95": 11.38685, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 32, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51041441486/attempts/2"}, {"id": "450446", "out": 386.2597, "intv": 571.429, "p95": 1.25292, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 32, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51224613589/attempts/1"}],
+        [{"id": "447147", "out": 188.1402, "intv": 546.448, "p95": 2.54513, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-03", "run": "41261902147/attempts/2"}, {"id": "447899", "out": 198.9721, "intv": 746.269, "p95": 1.64106, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-10", "run": "42241164555/attempts/2"}],
+        [{"id": "450373", "out": 122.0289, "intv": 934.579, "p95": 0.95625, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51041441486/attempts/2"}, {"id": "450448", "out": 121.5632, "intv": 793.651, "p95": 0.30689, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51224613589/attempts/1"}],
+        [{"id": "450372", "out": 76.1565, "intv": 970.874, "p95": 0.59092, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51041441486/attempts/2"}, {"id": "450447", "out": 75.8675, "intv": 840.336, "p95": 0.4017, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51224613589/attempts/1"}],
+        [{"id": "447149", "out": 65.979, "intv": 598.802, "p95": 0.98565, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-03", "run": "41261902147/attempts/2"}, {"id": "447909", "out": 71.7537, "intv": 869.565, "p95": 3.85651, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-10", "run": "42241164555/attempts/2"}],
+        [{"id": "447148", "out": 49.7276, "intv": 970.874, "p95": 0.93969, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-03", "run": "41261902147/attempts/2"}, {"id": "447901", "out": 49.9712, "intv": 862.069, "p95": 0.7015, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-10", "run": "42241164555/attempts/2"}]
+      ]
     },
-    gb200: {
-      sglangPeak: {"conc": 6720, "out": 16352.7, "intv": 140.3, "inp": 1799459, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 36, "date": "2026-12-22"},
-      vllmPeak: {"conc": 5600, "out": 13353.5, "intv": 133.7, "inp": 1460516, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 36, "date": "2026-11-13"},
-      sglangFront: [
-        {"conc": 6720, "out": 16352.7, "intv": 140.3, "inp": 1799459, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 36, "date": "2026-12-22"},
-        {"conc": 4992, "out": 12885.1, "intv": 176.7, "inp": 1789969, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-22"},
-        {"conc": 3456, "out": 9581.7, "intv": 226.8, "inp": 1805589, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 28, "date": "2026-12-22"},
-        {"conc": 3456, "out": 5054.1, "intv": 314.5, "inp": 1925937, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 44, "date": "2026-12-22"},
-        {"conc": 32, "out": 328.8, "intv": 386.1, "inp": 57589, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 16, "out": 187.5, "intv": 531.9, "inp": 28922, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 12, "out": 146.1, "intv": 537.6, "inp": 18419, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 8, "out": 117.8, "intv": 602.4, "inp": 17031, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 4, "out": 71.4, "intv": 636.9, "inp": 10474, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 1, "out": 47.5, "intv": 684.9, "inp": 7882, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-      ],
-      vllmFront: [
-        {"conc": 5600, "out": 13353.5, "intv": 133.7, "inp": 1460516, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 36, "date": "2026-11-13"},
-        {"conc": 4096, "out": 10848.2, "intv": 201.6, "inp": 1511325, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-11-13"},
-        {"conc": 3018, "out": 8211.6, "intv": 246.3, "inp": 1534950, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 28, "date": "2026-11-13"},
-        {"conc": 3018, "out": 4288.4, "intv": 340.1, "inp": 1618275, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 44, "date": "2026-11-13"},
-        {"conc": 16, "out": 189.7, "intv": 518.1, "inp": 29165, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-13"},
-        {"conc": 10, "out": 139.5, "intv": 581.4, "inp": 19326, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-13"},
-        {"conc": 4, "out": 68.5, "intv": 645.2, "inp": 10122, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-13"},
-      ],
+    "gb200": {
+      "peaks": [{"id": "450324", "out": 16352.6656, "intv": 140.252, "p95": 10.226, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "5xDEP4+1xDEP16", "chips": 36, "conc": 6720, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "51059236711/attempts/1"}, {"id": "448128", "out": 13353.5172, "intv": 133.69, "p95": 8.61787, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "5xDEP4+1xDEP16", "chips": 36, "conc": 5600, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-11-13", "run": "43142466340/attempts/2"}],
+      "matches": [
+        [{"id": "450319", "out": 69.477, "intv": 617.284, "p95": 0.58488, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "51059236711/attempts/1"}, {"id": "448124", "out": 68.5076, "intv": 645.161, "p95": 6.83493, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-13", "run": "43142466340/attempts/2"}],
+        [{"id": "449439", "out": 71.3692, "intv": 636.943, "p95": 0.55596, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48421023318/attempts/2"}, {"id": "448414", "out": 64.8956, "intv": 628.931, "p95": 4.93219, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-21", "run": "44533350420/attempts/1"}]
+      ]
     },
-    b300: {
-      sglangPeak: {"conc": 3584, "out": 14938.7, "intv": 97.5, "inp": 1608386, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 18, "date": "2026-12-23"},
-      vllmPeak: {"conc": 3584, "out": 13908.5, "intv": 89.1, "inp": 1479650, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 18, "date": "2026-11-17"},
-      sglangFront: [
-        {"conc": 3584, "out": 14938.7, "intv": 97.5, "inp": 1608386, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 18, "date": "2026-12-23"},
-        {"conc": 2048, "out": 10714.6, "intv": 143.3, "inp": 1497488, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-12-23"},
-        {"conc": 1280, "out": 7192.3, "intv": 202.0, "inp": 1360561, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 14, "date": "2026-12-23"},
-        {"conc": 768, "out": 4515.0, "intv": 255.1, "inp": 1285999, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-12-23"},
-        {"conc": 256, "out": 1565.7, "intv": 335.6, "inp": 465874, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-12-23"},
-        {"conc": 16, "out": 367.6, "intv": 393.7, "inp": 57306, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 2, "date": "2026-11-11"},
-        {"conc": 20, "out": 237.5, "intv": 490.2, "inp": 38099, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-11"},
-        {"conc": 16, "out": 191.6, "intv": 552.5, "inp": 29342, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-11"},
-        {"conc": 8, "out": 116.0, "intv": 602.4, "inp": 16593, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-11"},
-        {"conc": 4, "out": 69.5, "intv": 666.7, "inp": 10232, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-11"},
-        {"conc": 1, "out": 48.3, "intv": 709.2, "inp": 7975, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 1, "out": 46.8, "intv": 714.3, "inp": 7788, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-11"},
-      ],
-      vllmFront: [
-        {"conc": 3584, "out": 13908.5, "intv": 89.1, "inp": 1479650, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 18, "date": "2026-11-17"},
-        {"conc": 2048, "out": 10526.8, "intv": 134.4, "inp": 1465710, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-11-17"},
-        {"conc": 1280, "out": 7080.8, "intv": 190.5, "inp": 1335976, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 14, "date": "2026-11-17"},
-        {"conc": 768, "out": 4419.7, "intv": 225.2, "inp": 1251715, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-11-17"},
-        {"conc": 256, "out": 1543.3, "intv": 289.9, "inp": 458978, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-11-17"},
-        {"conc": 48, "out": 610.5, "intv": 452.5, "inp": 92859, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-        {"conc": 32, "out": 383.4, "intv": 571.4, "inp": 65107, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-        {"conc": 24, "out": 285.3, "intv": 641.0, "inp": 48782, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-        {"conc": 16, "out": 198.4, "intv": 714.3, "inp": 30606, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-        {"conc": 10, "out": 146.5, "intv": 763.4, "inp": 20479, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-        {"conc": 4, "out": 70.6, "intv": 840.3, "inp": 10422, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-10"},
-      ],
+    "b300": {
+      "peaks": [{"id": "450338", "out": 14938.6889, "intv": 97.466, "p95": 12.39532, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "5xDEP2+1xDEP8", "chips": 18, "conc": 3584, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51111973029/attempts/3"}, {"id": "448173", "out": 13908.4664, "intv": 89.127, "p95": 15.31887, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "5xDEP2+1xDEP8", "chips": 18, "conc": 3584, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-11-17", "run": "43769338888/attempts/2"}],
+      "matches": [
+        [{"id": "450338", "out": 14938.6889, "intv": 97.466, "p95": 12.39532, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "5xDEP2+1xDEP8", "chips": 18, "conc": 3584, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51111973029/attempts/3"}, {"id": "448173", "out": 13908.4664, "intv": 89.127, "p95": 15.31887, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "5xDEP2+1xDEP8", "chips": 18, "conc": 3584, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-11-17", "run": "43769338888/attempts/2"}],
+        [{"id": "450337", "out": 10714.6179, "intv": 143.266, "p95": 3.42119, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "4xDEP2+1xDEP8", "chips": 16, "conc": 2048, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51111973029/attempts/3"}, {"id": "448172", "out": 10526.8142, "intv": 134.409, "p95": 4.10088, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "4xDEP2+1xDEP8", "chips": 16, "conc": 2048, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-11-17", "run": "43769338888/attempts/2"}],
+        [{"id": "450336", "out": 7192.3183, "intv": 202.02, "p95": 2.52136, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "3xDEP2+1xDEP8", "chips": 14, "conc": 1280, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51111973029/attempts/3"}, {"id": "448171", "out": 7080.8198, "intv": 190.476, "p95": 2.9981, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "3xDEP2+1xDEP8", "chips": 14, "conc": 1280, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-11-17", "run": "43769338888/attempts/2"}],
+        [{"id": "450335", "out": 4515.0272, "intv": 255.102, "p95": 2.32204, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "2xDEP2+1xDEP8", "chips": 12, "conc": 768, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51111973029/attempts/3"}, {"id": "448170", "out": 4419.7102, "intv": 225.225, "p95": 2.57085, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP2+1xDEP8", "chips": 12, "conc": 768, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-11-17", "run": "43769338888/attempts/2"}],
+        [{"id": "450334", "out": 1565.7087, "intv": 335.57, "p95": 0.88771, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "2xDEP2+1xDEP8", "chips": 12, "conc": 256, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51111973029/attempts/3"}, {"id": "448169", "out": 1543.3264, "intv": 289.855, "p95": 0.80822, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP2+1xDEP8", "chips": 12, "conc": 256, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-11-17", "run": "43769338888/attempts/2"}],
+        [{"id": "450332", "out": 194.4059, "intv": 529.101, "p95": 0.30299, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51111973029/attempts/3"}, {"id": "448167", "out": 192.7983, "intv": 432.9, "p95": 0.26707, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-17", "run": "43769338888/attempts/2"}],
+        [{"id": "447981", "out": 191.6396, "intv": 552.486, "p95": 1.65717, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-11", "run": "42564578697/attempts/5"}, {"id": "447883", "out": 198.3639, "intv": 714.286, "p95": 1.82193, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-10", "run": "42108214901/attempts/2"}],
+        [{"id": "447984", "out": 69.5352, "intv": 666.667, "p95": 0.91245, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-11", "run": "42564578697/attempts/5"}, {"id": "447888", "out": 70.5521, "intv": 840.336, "p95": 2.98876, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-10", "run": "42108214901/attempts/2"}],
+        [{"id": "447982", "out": 46.8194, "intv": 714.286, "p95": 0.81537, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-11", "run": "42564578697/attempts/5"}, {"id": "447884", "out": 49.7106, "intv": 840.336, "p95": 0.63151, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-10", "run": "42108214901/attempts/2"}],
+        [{"id": "450333", "out": 48.271, "intv": 709.22, "p95": 0.33189, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51111973029/attempts/3"}, {"id": "448168", "out": 45.5814, "intv": 609.756, "p95": 1.13952, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-17", "run": "43769338888/attempts/2"}]
+      ]
     },
-    b200: {
-      sglangPeak: {"conc": 512, "out": 2820.1, "intv": 215.5, "inp": 393083, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-12-23"},
-      vllmPeak: {"conc": 576, "out": 2926.9, "intv": 155.3, "inp": 407513, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-17"},
-      sglangFront: [
-        {"conc": 512, "out": 2820.1, "intv": 215.5, "inp": 393083, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-12-23"},
-        {"conc": 384, "out": 1956.5, "intv": 266.7, "inp": 273226, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-12-23"},
-        {"conc": 224, "out": 1304.4, "intv": 287.4, "inp": 194521, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-12-23"},
-        {"conc": 48, "out": 573.5, "intv": 317.5, "inp": 87680, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-20"},
-        {"conc": 24, "out": 277.8, "intv": 487.8, "inp": 46971, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 16, "out": 191.0, "intv": 571.4, "inp": 29319, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 10, "out": 140.7, "intv": 636.9, "inp": 19417, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 4, "out": 69.8, "intv": 645.2, "inp": 10258, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-20"},
-        {"conc": 1, "out": 49.1, "intv": 740.7, "inp": 8025, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-      ],
-      vllmFront: [
-        {"conc": 576, "out": 2926.9, "intv": 155.3, "inp": 407513, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-17"},
-        {"conc": 544, "out": 2843.8, "intv": 161.0, "inp": 389583, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-17"},
-        {"conc": 512, "out": 2710.6, "intv": 176.4, "inp": 371220, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-17"},
-        {"conc": 384, "out": 2108.0, "intv": 221.2, "inp": 295753, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-17"},
-        {"conc": 256, "out": 1446.7, "intv": 242.7, "inp": 210152, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-17"},
-        {"conc": 224, "out": 1280.9, "intv": 260.4, "inp": 188481, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-17"},
-        {"conc": 66, "out": 862.3, "intv": 284.9, "inp": 123090, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-17"},
-        {"conc": 24, "out": 274.3, "intv": 436.7, "inp": 46008, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-17"},
-        {"conc": 16, "out": 188.6, "intv": 500, "inp": 29080, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-17"},
-        {"conc": 10, "out": 138.1, "intv": 552.5, "inp": 19056, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-17"},
-        {"conc": 4, "out": 65.3, "intv": 602.4, "inp": 9582, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-17"},
-      ],
+    "b200": {
+      "peaks": [{"id": "450331", "out": 2820.0841, "intv": 215.517, "p95": 6.03771, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 512, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51082481364/attempts/2"}, {"id": "449744", "out": 2926.8735, "intv": 155.28, "p95": 5.80727, "fw": "vllm", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 576, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-17", "run": "49813404307/attempts/3"}],
+      "matches": [
+        [{"id": "450047", "out": 69.8496, "intv": 645.161, "p95": 1.34569, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-20", "run": "50566897697/attempts/2"}, {"id": "449737", "out": 65.3073, "intv": 602.41, "p95": 6.19763, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-17", "run": "49813404307/attempts/3"}]
+      ]
     },
-    h200: {
-      sglangPeak: {"conc": 16, "out": 154.5, "intv": 139.5, "inp": 21815, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-07"},
-      vllmPeak: {"conc": 64, "out": 599.6, "intv": 70.3, "inp": 81692, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-      sglangFront: [
-        {"conc": 16, "out": 154.5, "intv": 139.5, "inp": 21815, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-07"},
-        {"conc": 8, "out": 95.9, "intv": 209.6, "inp": 12741, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-07"},
-        {"conc": 4, "out": 52.3, "intv": 263.2, "inp": 7417, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-07"},
-        {"conc": 2, "out": 42.0, "intv": 286.5, "inp": 5093, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-07"},
-        {"conc": 1, "out": 35.9, "intv": 294.1, "inp": 4843, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-07"},
-        {"conc": 4, "out": 27.8, "intv": 298.5, "inp": 3996, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-07"},
-        {"conc": 2, "out": 22.2, "intv": 324.7, "inp": 2785, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-07"},
-      ],
-      vllmFront: [
-        {"conc": 64, "out": 599.6, "intv": 70.3, "inp": 81692, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 64, "out": 361.9, "intv": 106.5, "inp": 49464, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-12"},
-        {"conc": 32, "out": 327.4, "intv": 160.8, "inp": 56240, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 16, "out": 176.2, "intv": 234.2, "inp": 27833, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 8, "out": 110.4, "intv": 326.8, "inp": 15222, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 4, "out": 63.6, "intv": 393.7, "inp": 9144, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 8, "out": 57.0, "intv": 414.9, "inp": 8031, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-12"},
-        {"conc": 1, "out": 42.6, "intv": 442.5, "inp": 6571, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 4, "out": 32.9, "intv": 471.7, "inp": 4712, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-12"},
-        {"conc": 2, "out": 26.0, "intv": 495.0, "inp": 3657, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-12"},
-        {"conc": 1, "out": 22.2, "intv": 526.3, "inp": 3618, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-12"},
-      ],
+    "h200": {
+      "peaks": [{"id": "449018", "out": 154.5417, "intv": 139.47, "p95": 6.16051, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-07", "run": "46945304155/attempts/1"}, {"id": "449416", "out": 599.5742, "intv": 70.274, "p95": 3.37902, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 64, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48610084811/attempts/1"}],
+      "matches": [
+        [{"id": "449018", "out": 154.5417, "intv": 139.47, "p95": 6.16051, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-07", "run": "46945304155/attempts/1"}, {"id": "449411", "out": 176.2411, "intv": 234.192, "p95": 0.65842, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48610084811/attempts/1"}],
+        [{"id": "449022", "out": 95.9452, "intv": 209.644, "p95": 1.75692, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-07", "run": "46945304155/attempts/1"}, {"id": "449417", "out": 110.4292, "intv": 326.797, "p95": 0.50705, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48610084811/attempts/1"}],
+        [{"id": "449023", "out": 81.3566, "intv": 170.068, "p95": 5.68825, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-07", "run": "46945304155/attempts/1"}, {"id": "449419", "out": 92.3995, "intv": 303.03, "p95": 0.41047, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48610084811/attempts/1"}],
+        [{"id": "449021", "out": 52.3042, "intv": 263.158, "p95": 1.45369, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-07", "run": "46945304155/attempts/1"}, {"id": "449415", "out": 63.6421, "intv": 393.701, "p95": 0.51999, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48610084811/attempts/1"}],
+        [{"id": "449027", "out": 51.4469, "intv": 237.53, "p95": 1.4596, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-07", "run": "46945304155/attempts/1"}, {"id": "449425", "out": 57.0074, "intv": 414.938, "p95": 0.38426, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48610084811/attempts/1"}],
+        [{"id": "449020", "out": 42.0211, "intv": 286.533, "p95": 1.9525, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 2, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-07", "run": "46945304155/attempts/1"}, {"id": "449413", "out": 51.6085, "intv": 411.523, "p95": 0.57549, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 2, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48610084811/attempts/1"}],
+        [{"id": "449019", "out": 35.8518, "intv": 294.118, "p95": 2.30919, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-07", "run": "46945304155/attempts/1"}, {"id": "449412", "out": 42.6441, "intv": 442.478, "p95": 0.65153, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48610084811/attempts/1"}],
+        [{"id": "449026", "out": 27.8435, "intv": 298.507, "p95": 1.18907, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-07", "run": "46945304155/attempts/1"}, {"id": "449423", "out": 32.9391, "intv": 471.698, "p95": 0.38392, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48610084811/attempts/1"}],
+        [{"id": "449025", "out": 22.1654, "intv": 324.675, "p95": 1.27722, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 2, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-07", "run": "46945304155/attempts/1"}, {"id": "449421", "out": 26.0206, "intv": 495.05, "p95": 0.43579, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 2, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48610084811/attempts/1"}],
+        [{"id": "449024", "out": 18.4685, "intv": 324.675, "p95": 1.5881, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-07", "run": "46945304155/attempts/1"}, {"id": "449420", "out": 22.2332, "intv": 526.316, "p95": 0.47728, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48610084811/attempts/1"}]
+      ]
     },
-    h100: {
-      sglangPeak: {"conc": 8, "out": 21.5, "intv": 31.5, "inp": 3059, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-24"},
-      vllmPeak: {"conc": 28, "out": 147.2, "intv": 175.7, "inp": 23719, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-16"},
-      sglangFront: [
-        {"conc": 8, "out": 21.5, "intv": 31.5, "inp": 3059, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-24"},
-        {"conc": 4, "out": 16.5, "intv": 69.1, "inp": 2125, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-24"},
-        {"conc": 1, "out": 10.2, "intv": 118.2, "inp": 1230, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-24"},
-      ],
-      vllmFront: [
-        {"conc": 28, "out": 147.2, "intv": 175.7, "inp": 23719, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-16"},
-        {"conc": 24, "out": 134.1, "intv": 217.9, "inp": 22137, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-16"},
-        {"conc": 20, "out": 115.5, "intv": 268.1, "inp": 18326, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-16"},
-        {"conc": 16, "out": 92.1, "intv": 301.2, "inp": 14343, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-16"},
-        {"conc": 8, "out": 56.1, "intv": 371.7, "inp": 7774, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-16"},
-        {"conc": 4, "out": 32.7, "intv": 429.2, "inp": 4745, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-16"},
-        {"conc": 2, "out": 25.5, "intv": 460.8, "inp": 3493, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-16"},
-        {"conc": 1, "out": 21.7, "intv": 487.8, "inp": 3482, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-16"},
-      ],
+    "h100": {
+      "peaks": [{"id": "443074", "out": 21.4646, "intv": 31.546, "p95": 17.34513, "fw": "sglang", "prec": "fp4", "parallel": "TEP8", "chips": 8, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-09-24", "run": "35690159495/attempts/2"}, {"id": "449677", "out": 147.1575, "intv": 175.747, "p95": 4.40864, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 28, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-16", "run": "49770692534/attempts/2"}],
+      "matches": []
     },
-    mi355x: {
-      sglangPeak: {"conc": 256, "out": 2918.5, "intv": 43.4, "inp": 379159, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 2, "date": "2026-12-12"},
-      vllmPeak: {"conc": 1280, "out": 5000.0, "intv": 67.9, "inp": 667429, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-21"},
-      sglangFront: [
-        {"conc": 256, "out": 2918.5, "intv": 43.4, "inp": 379159, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 2, "date": "2026-12-12"},
-        {"conc": 128, "out": 2118.5, "intv": 59.1, "inp": 253295, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 2, "date": "2026-12-12"},
-        {"conc": 64, "out": 1288.5, "intv": 91.2, "inp": 177029, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 2, "date": "2026-12-12"},
-        {"conc": 32, "out": 641.2, "intv": 242.1, "inp": 110690, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 2, "date": "2026-12-12"},
-        {"conc": 16, "out": 366.2, "intv": 404.9, "inp": 57132, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 2, "date": "2026-12-12"},
-        {"conc": 8, "out": 226.4, "intv": 531.9, "inp": 31917, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 2, "date": "2026-12-12"},
-        {"conc": 16, "out": 194.3, "intv": 578.0, "inp": 29752, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 4, "out": 130.1, "intv": 613.5, "inp": 18531, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 2, "date": "2026-12-12"},
-        {"conc": 8, "out": 119.8, "intv": 680.3, "inp": 17650, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 4, "out": 71.5, "intv": 746.3, "inp": 10450, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-        {"conc": 2, "out": 55.8, "intv": 793.7, "inp": 8322, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-12"},
-      ],
-      vllmFront: [
-        {"conc": 1280, "out": 5000.0, "intv": 67.9, "inp": 667429, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-21"},
-        {"conc": 1024, "out": 4544.9, "intv": 93.5, "inp": 620190, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-21"},
-        {"conc": 512, "out": 2711.0, "intv": 170.1, "inp": 369822, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-21"},
-        {"conc": 256, "out": 1455.7, "intv": 238.7, "inp": 212496, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-21"},
-        {"conc": 16, "out": 381.4, "intv": 434.8, "inp": 58368, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 2, "date": "2026-12-21"},
-        {"conc": 8, "out": 233.5, "intv": 591.7, "inp": 33651, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 2, "date": "2026-12-21"},
-        {"conc": 4, "out": 139.6, "intv": 704.2, "inp": 20496, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 2, "date": "2026-12-21"},
-        {"conc": 1, "out": 51.6, "intv": 925.9, "inp": 8195, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-21"},
-        {"conc": 1, "out": 26.1, "intv": 970.9, "inp": 4141, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-21"},
-      ],
+    "mi355x": {
+      "peaks": [{"id": "449446", "out": 2918.5084, "intv": 43.44, "p95": 6.75337, "fw": "sglang", "prec": "fp4", "parallel": "DEP2", "chips": 2, "conc": 256, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-12", "run": "48606278809/attempts/2"}, {"id": "450082", "out": 5000.0077, "intv": 67.889, "p95": 12.76423, "fw": "vllm", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 1280, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-21", "run": "50246232215/attempts/2"}],
+      "matches": [
+        [{"id": "449444", "out": 366.1548, "intv": 404.858, "p95": 5.52972, "fw": "sglang", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48606278809/attempts/2"}, {"id": "450077", "out": 381.3556, "intv": 434.783, "p95": 2.95218, "fw": "vllm", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-21", "run": "50246232215/attempts/2"}],
+        [{"id": "449452", "out": 226.4361, "intv": 531.915, "p95": 5.17741, "fw": "sglang", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48606278809/attempts/2"}, {"id": "450079", "out": 233.5481, "intv": 591.716, "p95": 2.44962, "fw": "vllm", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-21", "run": "50246232215/attempts/2"}],
+        [{"id": "449450", "out": 130.1307, "intv": 613.497, "p95": 5.23323, "fw": "sglang", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48606278809/attempts/2"}, {"id": "450078", "out": 139.6139, "intv": 704.225, "p95": 4.99261, "fw": "vllm", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-21", "run": "50246232215/attempts/2"}],
+        [{"id": "449454", "out": 49.6257, "intv": 787.402, "p95": 0.66351, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-12", "run": "48606278809/attempts/2"}, {"id": "450080", "out": 51.5812, "intv": 925.926, "p95": 0.38504, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-21", "run": "50246232215/attempts/2"}]
+      ]
     },
-    tpuv7: {
-      sglangPeak: {"conc": 352, "out": 3176.3, "intv": 106.8, "inp": 432544, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-      vllmPeak: {"conc": 256, "out": 2472.0, "intv": 121.1, "inp": 349748, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-      sglangFront: [
-        {"conc": 352, "out": 3176.3, "intv": 106.8, "inp": 432544, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 320, "out": 2942.5, "intv": 122.0, "inp": 401118, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 256, "out": 2534.2, "intv": 141.8, "inp": 364562, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 192, "out": 1967.9, "intv": 152.9, "inp": 281138, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 64, "out": 845.0, "intv": 289.9, "inp": 121100, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 16, "out": 200.9, "intv": 854.7, "inp": 30900, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 8, "out": 121.5, "intv": 1063.8, "inp": 17986, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 4, "out": 73.4, "intv": 1098.9, "inp": 10783, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-      ],
-      vllmFront: [
-        {"conc": 256, "out": 2472.0, "intv": 121.1, "inp": 349748, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 128, "out": 1441.7, "intv": 225.2, "inp": 186879, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 64, "out": 852.8, "intv": 279.3, "inp": 121906, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 40, "out": 483.5, "intv": 359.7, "inp": 75464, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 16, "out": 198.2, "intv": 813.0, "inp": 30585, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 8, "out": 119.9, "intv": 1030.9, "inp": 17748, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-        {"conc": 4, "out": 75.3, "intv": 1234.6, "inp": 11101, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-18"},
-      ],
+    "tpuv7": {
+      "peaks": [{"id": "449879", "out": 3176.3082, "intv": 106.838, "p95": 18.57812, "fw": "sglang", "prec": "fp4", "parallel": "DEP8", "chips": 4, "conc": 352, "spec": "mtp", "draft": null, "off": "none", "date": "2026-12-18", "run": null}, {"id": "449899", "out": 2472.0382, "intv": 121.065, "p95": 8.8486, "fw": "vllm", "prec": "fp4", "parallel": "DEP8", "chips": 4, "conc": 256, "spec": "mtp", "draft": null, "off": "none", "date": "2026-12-18", "run": null}],
+      "matches": [
+        [{"id": "449877", "out": 2534.1949, "intv": 141.844, "p95": 11.63366, "fw": "sglang", "prec": "fp4", "parallel": "DEP8", "chips": 4, "conc": 256, "spec": "mtp", "draft": null, "off": "none", "date": "2026-12-18", "run": null}, {"id": "449899", "out": 2472.0382, "intv": 121.065, "p95": 8.8486, "fw": "vllm", "prec": "fp4", "parallel": "DEP8", "chips": 4, "conc": 256, "spec": "mtp", "draft": null, "off": "none", "date": "2026-12-18", "run": null}],
+        [{"id": "449881", "out": 844.9642, "intv": 289.855, "p95": 4.81448, "fw": "sglang", "prec": "fp4", "parallel": "DEP8", "chips": 4, "conc": 64, "spec": "mtp", "draft": null, "off": "none", "date": "2026-12-18", "run": null}, {"id": "449902", "out": 852.8169, "intv": 279.33, "p95": 4.05679, "fw": "vllm", "prec": "fp4", "parallel": "DEP8", "chips": 4, "conc": 64, "spec": "mtp", "draft": null, "off": "none", "date": "2026-12-18", "run": null}]
+      ]
+    },
+    "vr200": {
+      "peaks": [null, {"id": "448150", "out": 42432.1663, "intv": 201.207, "p95": 6.86841, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "8xDEP2+1xDEP16", "chips": 32, "conc": 15800, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-11-13", "run": null}],
+      "matches": []
     }
   },
-  dsv4_8k1k: {
-    gb300: {
-      sglangPeak: {"conc": 12000, "out": 9143.6, "intv": 13.3, "inp": 14631, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 72, "date": "2026-08-07"},
-      vllmPeak: {"conc": 4096, "out": 5623.8, "intv": 19.1, "inp": 15001, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 32, "date": "2026-07-06"},
-      sglangFront: [
-        {"conc": 12000, "out": 9143.6, "intv": 13.3, "inp": 14631, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 72, "date": "2026-08-07"},
-        {"conc": 8192, "out": 6795.2, "intv": 26.7, "inp": 13593, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 40, "date": "2026-06-03"},
-        {"conc": 4096, "out": 5169.3, "intv": 41.2, "inp": 13789, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 32, "date": "2026-06-03"},
-        {"conc": 1024, "out": 3249.0, "intv": 60.1, "inp": 12995, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 24, "date": "2026-06-03"},
-        {"conc": 512, "out": 1620.9, "intv": 76.7, "inp": 12968, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-06-03"},
-        {"conc": 256, "out": 875.1, "intv": 92.1, "inp": 13999, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 12, "date": "2026-06-03"},
-        {"conc": 256, "out": 424.5, "intv": 118.4, "inp": 13580, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 20, "date": "2026-06-03"},
-        {"conc": 64, "out": 207.0, "intv": 132.7, "inp": 9954, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 28, "date": "2026-06-03"},
-        {"conc": 32, "out": 124.5, "intv": 152.5, "inp": 5933, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 28, "date": "2026-06-03"},
-        {"conc": 1, "out": 43.2, "intv": 232.5, "inp": 344, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-06-03"},
-      ],
-      vllmFront: [
-        {"conc": 4096, "out": 5623.8, "intv": 19.1, "inp": 15001, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 32, "date": "2026-07-06"},
-        {"conc": 4096, "out": 4710.6, "intv": 22.0, "inp": 15078, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 28, "date": "2026-07-06"},
-        {"conc": 4096, "out": 3843.4, "intv": 24.8, "inp": 15378, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 24, "date": "2026-07-06"},
-        {"conc": 3072, "out": 1587.8, "intv": 37.3, "inp": 14519, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 60, "date": "2026-07-06"},
-        {"conc": 192, "out": 287.6, "intv": 45.5, "inp": 13826, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 28, "date": "2026-07-06"},
-        {"conc": 18, "out": 38.6, "intv": 86.6, "inp": 2769, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 40, "date": "2026-07-06"},
-      ],
+  "dsv4_8k1k": {
+    "gb300": {
+      "peaks": [{"id": "438832", "out": 9143.6213, "intv": 13.341, "p95": null, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "15xDEP4+1xDEP12", "chips": 72, "conc": 12000, "spec": "none", "draft": null, "off": "off", "date": "2026-08-07", "run": "31024844958/attempts/2"}, {"id": "433090", "out": 5623.8285, "intv": 19.099, "p95": null, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "6xDEP4+1xDEP8", "chips": 32, "conc": 4096, "spec": "none", "draft": null, "off": "off", "date": "2026-07-06", "run": "28728578034/attempts/1"}],
+      "matches": []
     },
-    gb200: {
-      sglangPeak: {"conc": 8192, "out": 5363.5, "intv": 20.0, "inp": 10728, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 60, "date": "2026-06-12"},
-      vllmPeak: {"conc": 4096, "out": 4173.6, "intv": 22.6, "inp": 11133, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 32, "date": "2026-07-30"},
-      sglangFront: [
-        {"conc": 8192, "out": 5363.5, "intv": 20.0, "inp": 10728, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 60, "date": "2026-06-12"},
-        {"conc": 16384, "out": 4211.4, "intv": 52.7, "inp": 11235, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 64, "date": "2026-06-24"},
-        {"conc": 8192, "out": 3490.2, "intv": 59.8, "inp": 11171, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 56, "date": "2026-06-24"},
-        {"conc": 6144, "out": 2856.2, "intv": 67.5, "inp": 11428, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 48, "date": "2026-06-24"},
-        {"conc": 3072, "out": 2089.8, "intv": 75.8, "inp": 11147, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 40, "date": "2026-06-24"},
-        {"conc": 2048, "out": 1438.7, "intv": 94.0, "inp": 11499, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 32, "date": "2026-06-24"},
-        {"conc": 1024, "out": 697.1, "intv": 107.5, "inp": 11153, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 24, "date": "2026-06-24"},
-        {"conc": 128, "out": 138.0, "intv": 119.2, "inp": 6650, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 56, "date": "2026-06-24"},
-        {"conc": 64, "out": 70.1, "intv": 133.5, "inp": 3370, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 56, "date": "2026-06-24"},
-        {"conc": 32, "out": 66.2, "intv": 142.6, "inp": 3155, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 56, "date": "2026-06-24"},
-        {"conc": 1, "out": 16.3, "intv": 165.3, "inp": 130, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-06-24"},
-      ],
-      vllmFront: [
-        {"conc": 4096, "out": 4173.6, "intv": 22.6, "inp": 11133, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 32, "date": "2026-07-30"},
-        {"conc": 4096, "out": 2823.7, "intv": 24.8, "inp": 11298, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 24, "date": "2026-07-30"},
-        {"conc": 1024, "out": 1364.4, "intv": 29.2, "inp": 10914, "fw": "llmd-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 16, "date": "2026-08-10"},
-        {"conc": 512, "out": 1338.4, "intv": 30.0, "inp": 10708, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 16, "date": "2026-07-30"},
-        {"conc": 512, "out": 1314.7, "intv": 30.1, "inp": 10518, "fw": "llmd-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 16, "date": "2026-08-10"},
-        {"conc": 256, "out": 901.6, "intv": 32.8, "inp": 7211, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 16, "date": "2026-07-30"},
-        {"conc": 256, "out": 886.8, "intv": 33.1, "inp": 7093, "fw": "llmd-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 16, "date": "2026-08-10"},
-        {"conc": 128, "out": 547.6, "intv": 41.7, "inp": 4397, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-05-19"},
-        {"conc": 256, "out": 255.4, "intv": 43.8, "inp": 8170, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 40, "date": "2026-07-30"},
-        {"conc": 64, "out": 96.5, "intv": 73.9, "inp": 3094, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 40, "date": "2026-05-19"},
-        {"conc": 32, "out": 66.9, "intv": 80.4, "inp": 2125, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 40, "date": "2026-05-19"},
-        {"conc": 16, "out": 35.4, "intv": 91.1, "inp": 1137, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 40, "date": "2026-05-19"},
-        {"conc": 1, "out": 16.7, "intv": 154.8, "inp": 133, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-05-19"},
-      ],
+    "gb200": {
+      "peaks": [{"id": "420959", "out": 5363.4999, "intv": 19.981, "p95": null, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "6xDEP8+1xDEP12", "chips": 60, "conc": 8192, "spec": "none", "draft": null, "off": "off", "date": "2026-06-12", "run": "27404532035/attempts/1"}, {"id": "438057", "out": 4173.6439, "intv": 22.598, "p95": null, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "3xDEP8+1xDEP8", "chips": 32, "conc": 4096, "spec": "none", "draft": null, "off": "off", "date": "2026-07-30", "run": "30118489668/attempts/1"}],
+      "matches": []
     },
-    b300: {
-      sglangPeak: {"conc": 3072, "out": 4983.0, "intv": 22.1, "inp": 13289, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 32, "date": "2026-07-30"},
-      vllmPeak: {"conc": 4096, "out": 2620.7, "intv": 23.8, "inp": 10486, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 24, "date": "2026-06-29"},
-      sglangFront: [
-        {"conc": 3072, "out": 4983.0, "intv": 22.1, "inp": 13289, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 32, "date": "2026-07-30"},
-        {"conc": 2048, "out": 3417.6, "intv": 27.0, "inp": 13656, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 24, "date": "2026-07-30"},
-        {"conc": 768, "out": 1710.8, "intv": 35.4, "inp": 13693, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 16, "date": "2026-07-30"},
-        {"conc": 256, "out": 842.1, "intv": 42.5, "inp": 13470, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 12, "date": "2026-07-30"},
-        {"conc": 32, "out": 399.6, "intv": 56.4, "inp": 3174, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-30"},
-        {"conc": 16, "out": 246.6, "intv": 67.2, "inp": 1979, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-06-11"},
-        {"conc": 8, "out": 173.0, "intv": 95.3, "inp": 1366, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-06-11"},
-        {"conc": 4, "out": 121.1, "intv": 133.6, "inp": 967, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-06-11"},
-        {"conc": 4, "out": 67.9, "intv": 151.1, "inp": 543, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-06-11"},
-        {"conc": 1, "out": 50.1, "intv": 216.2, "inp": 398, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-08-26"},
-        {"conc": 1, "out": 24.9, "intv": 237.3, "inp": 198, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-06-11"},
-      ],
-      vllmFront: [
-        {"conc": 4096, "out": 2620.7, "intv": 23.8, "inp": 10486, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 24, "date": "2026-06-29"},
-        {"conc": 1024, "out": 1291.5, "intv": 26.1, "inp": 10331, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 16, "date": "2026-06-29"},
-        {"conc": 256, "out": 842.8, "intv": 30.0, "inp": 6741, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 16, "date": "2026-06-29"},
-        {"conc": 128, "out": 471.7, "intv": 33.4, "inp": 3788, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 16, "date": "2026-06-29"},
-        {"conc": 32, "out": 315.4, "intv": 41.8, "inp": 2505, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-07-12"},
-        {"conc": 16, "out": 236.3, "intv": 62.8, "inp": 1897, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-07-12"},
-        {"conc": 8, "out": 164.1, "intv": 88.1, "inp": 1296, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-07-12"},
-        {"conc": 4, "out": 100.8, "intv": 108.8, "inp": 805, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-07-12"},
-        {"conc": 2, "out": 70.7, "intv": 151.7, "inp": 560, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-07-12"},
-        {"conc": 1, "out": 45.1, "intv": 192.5, "inp": 359, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-07-12"},
-        {"conc": 1, "out": 22.4, "intv": 194.6, "inp": 178, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-12"},
-      ],
+    "b300": {
+      "peaks": [{"id": "438005", "out": 4983.0231, "intv": 22.117, "p95": null, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "6xDEP4+1xDEP8", "chips": 32, "conc": 3072, "spec": "none", "draft": null, "off": "off", "date": "2026-07-30", "run": "30431262611/attempts/1"}, {"id": "430365", "out": 2620.6757, "intv": 23.75, "p95": null, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP8+1xDEP8", "chips": 24, "conc": 4096, "spec": "none", "draft": null, "off": "off", "date": "2026-06-29", "run": "28380189316/attempts/3"}],
+      "matches": []
     },
-    b200: {
-      sglangPeak: {"conc": 8192, "out": 4325.5, "intv": 23.1, "inp": 11537, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 64, "date": "2026-09-01"},
-      vllmPeak: {"conc": 512, "out": 1523.4, "intv": 63.9, "inp": 12188, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-08-26"},
-      sglangFront: [
-        {"conc": 8192, "out": 4325.5, "intv": 23.1, "inp": 11537, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 64, "date": "2026-09-01"},
-        {"conc": 6144, "out": 3628.3, "intv": 26.2, "inp": 11614, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 56, "date": "2026-09-01"},
-        {"conc": 4096, "out": 2888.4, "intv": 28.0, "inp": 11556, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 48, "date": "2026-09-01"},
-        {"conc": 6144, "out": 2364.7, "intv": 52.5, "inp": 11354, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 64, "date": "2026-08-12"},
-        {"conc": 1024, "out": 1483.4, "intv": 62.5, "inp": 11866, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-08-12"},
-        {"conc": 256, "out": 1359.6, "intv": 65.0, "inp": 10875, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-08-12"},
-        {"conc": 256, "out": 642.7, "intv": 77.5, "inp": 10281, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 24, "date": "2026-08-12"},
-        {"conc": 128, "out": 189.5, "intv": 116.6, "inp": 9130, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 56, "date": "2026-08-12"},
-        {"conc": 64, "out": 112.2, "intv": 141.2, "inp": 5396, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 56, "date": "2026-08-12"},
-        {"conc": 32, "out": 78.9, "intv": 166.9, "inp": 3760, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 56, "date": "2026-08-12"},
-        {"conc": 1, "out": 21.2, "intv": 202.3, "inp": 169, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-08-12"},
-      ],
-      vllmFront: [
-        {"conc": 512, "out": 1523.4, "intv": 63.9, "inp": 12188, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-08-26"},
-        {"conc": 16, "out": 126.0, "intv": 67.8, "inp": 1011, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-08-13"},
-        {"conc": 8, "out": 79.4, "intv": 86.9, "inp": 627, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-08-13"},
-        {"conc": 4, "out": 55.8, "intv": 120.3, "inp": 446, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-08-13"},
-        {"conc": 2, "out": 35.9, "intv": 157.7, "inp": 284, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-08-13"},
-        {"conc": 1, "out": 21.1, "intv": 187.5, "inp": 168, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-08-13"},
-      ],
+    "b200": {
+      "peaks": [{"id": "440856", "out": 4325.5048, "intv": 23.145, "p95": null, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "6xDEP8+2xDEP8", "chips": 64, "conc": 8192, "spec": "none", "draft": null, "off": "off", "date": "2026-09-01", "run": "33447526958/attempts/1"}, {"id": "440437", "out": 1523.3664, "intv": 63.863, "p95": null, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "1xDPAEP8+1xDPAEP8", "chips": 16, "conc": 512, "spec": "mtp", "draft": null, "off": "off", "date": "2026-08-26", "run": "33012183714/attempts/1"}],
+      "matches": [
+        [{"id": "440857", "out": 381.5468, "intv": 56.022, "p95": null, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "1xDEP8+1xTP8", "chips": 16, "conc": 64, "spec": "none", "draft": null, "off": "off", "date": "2026-09-01", "run": "33447526958/attempts/1"}, {"id": "440439", "out": 263.7703, "intv": 39.915, "p95": null, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "1xDEP8+1xTP8", "chips": 16, "conc": 64, "spec": "none", "draft": null, "off": "off", "date": "2026-08-26", "run": "33012183714/attempts/1"}]
+      ]
     },
-    h200: {
-      sglangPeak: {"conc": 64, "out": 78.4, "intv": 10.5, "inp": 628, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "none", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-      vllmPeak: {"conc": 256, "out": 158.6, "intv": 6.7, "inp": 1268, "fw": "vllm", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 64, "date": "2026-07-14"},
-      sglangFront: [
-        {"conc": 64, "out": 78.4, "intv": 10.5, "inp": 628, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "none", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-        {"conc": 32, "out": 63.2, "intv": 17.2, "inp": 502, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-        {"conc": 16, "out": 50.5, "intv": 28.1, "inp": 406, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-        {"conc": 8, "out": 37.0, "intv": 42.0, "inp": 292, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-        {"conc": 4, "out": 28.0, "intv": 66.7, "inp": 223, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-        {"conc": 1, "out": 13.9, "intv": 164.2, "inp": 110, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-      ],
-      vllmFront: [
-        {"conc": 256, "out": 158.6, "intv": 6.7, "inp": 1268, "fw": "vllm", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 64, "date": "2026-07-14"},
-        {"conc": 128, "out": 119.7, "intv": 8.4, "inp": 961, "fw": "vllm", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 64, "date": "2026-07-14"},
-        {"conc": 64, "out": 83.4, "intv": 11.5, "inp": 668, "fw": "vllm", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 64, "date": "2026-07-14"},
-        {"conc": 32, "out": 58.4, "intv": 16.1, "inp": 464, "fw": "vllm", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 64, "date": "2026-07-14"},
-        {"conc": 16, "out": 39.2, "intv": 22.8, "inp": 314, "fw": "vllm", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-        {"conc": 8, "out": 31.0, "intv": 35.5, "inp": 245, "fw": "vllm", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 64, "date": "2026-07-14"},
-        {"conc": 4, "out": 22.3, "intv": 52.2, "inp": 178, "fw": "vllm", "prec": "fp8", "disagg": false, "spec": "none", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-        {"conc": 4, "out": 21.0, "intv": 52.9, "inp": 168, "fw": "vllm", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-        {"conc": 2, "out": 18.1, "intv": 102.3, "inp": 143, "fw": "vllm", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-        {"conc": 1, "out": 15.7, "intv": 180.2, "inp": 125, "fw": "vllm", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-07-14"},
-      ],
+    "h200": {
+      "peaks": [{"id": "435176", "out": 78.4172, "intv": 10.537, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 64, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435202", "out": 158.5885, "intv": 6.668, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "DEP8", "chips": 64, "conc": 256, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+      "matches": [
+        [{"id": "435233", "out": 60.7422, "intv": 16.48, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 32, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435209", "out": 43.606, "intv": 12.166, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 32, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+        [{"id": "435254", "out": 50.5494, "intv": 28.06, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 16, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435174", "out": 39.1854, "intv": 22.761, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 16, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+        [{"id": "435176", "out": 78.4172, "intv": 10.537, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 64, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435260", "out": 32.5666, "intv": 4.796, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 64, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+        [{"id": "435173", "out": 31.6234, "intv": 35.134, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 8, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435201", "out": 30.3942, "intv": 34.765, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 8, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+        [{"id": "435225", "out": 44.7346, "intv": 6.395, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 64, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435232", "out": 29.1515, "intv": 9.559, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 64, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+        [{"id": "435229", "out": 63.1896, "intv": 17.167, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 32, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435253", "out": 28.8356, "intv": 9.547, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 32, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+        [{"id": "435242", "out": 44.2086, "intv": 24.273, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 16, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435177", "out": 28.3178, "intv": 15.98, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 16, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+        [{"id": "435196", "out": 36.9704, "intv": 42.033, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 8, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435218", "out": 26.0381, "intv": 31.037, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 8, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+        [{"id": "435205", "out": 27.9622, "intv": 66.726, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435251", "out": 21.0221, "intv": 52.898, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+        [{"id": "435243", "out": 20.8127, "intv": 47.724, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435212", "out": 22.2929, "intv": 52.224, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+        [{"id": "435221", "out": 13.8808, "intv": 164.179, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435178", "out": 15.6705, "intv": 180.219, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "mtp", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}],
+        [{"id": "435168", "out": 7.9172, "intv": 77.545, "p95": null, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}, {"id": "435180", "out": 8.6708, "intv": 90.621, "p95": null, "fw": "vllm", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "none", "draft": null, "off": "off", "date": "2026-07-14", "run": "29316772188/attempts/1"}]
+      ]
     },
-    mi355x: {
-      sglangPeak: {"conc": 512, "out": 968.4, "intv": 25.0, "inp": 7747, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 16, "date": "2026-07-22"},
-      vllmPeak: {"conc": 512, "out": 285.9, "intv": 4.7, "inp": 2287, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-      sglangFront: [
-        {"conc": 512, "out": 968.4, "intv": 25.0, "inp": 7747, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "none", "draft": "native", "off": "off", "chips": 16, "date": "2026-07-22"},
-        {"conc": 512, "out": 945.6, "intv": 37.3, "inp": 7566, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-07-27"},
-        {"conc": 256, "out": 820.5, "intv": 39.0, "inp": 6563, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-07-27"},
-        {"conc": 128, "out": 372.0, "intv": 59.8, "inp": 2987, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-07-27"},
-        {"conc": 64, "out": 357.9, "intv": 61.5, "inp": 2868, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-07-27"},
-        {"conc": 32, "out": 226.8, "intv": 67.6, "inp": 1801, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-07-27"},
-        {"conc": 16, "out": 149.3, "intv": 82.4, "inp": 1198, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-        {"conc": 8, "out": 85.9, "intv": 95.8, "inp": 678, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "off", "chips": 16, "date": "2026-07-27"},
-        {"conc": 4, "out": 50.3, "intv": 110.3, "inp": 402, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-        {"conc": 2, "out": 29.1, "intv": 123.8, "inp": 230, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-        {"conc": 1, "out": 15.6, "intv": 133.2, "inp": 124, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-      ],
-      vllmFront: [
-        {"conc": 512, "out": 285.9, "intv": 4.7, "inp": 2287, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-        {"conc": 256, "out": 258.1, "intv": 8.5, "inp": 2064, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-        {"conc": 128, "out": 231.0, "intv": 15.3, "inp": 1855, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-        {"conc": 64, "out": 181.8, "intv": 24.2, "inp": 1457, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-        {"conc": 32, "out": 146.3, "intv": 39.0, "inp": 1162, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-        {"conc": 16, "out": 107.4, "intv": 57.6, "inp": 862, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-        {"conc": 8, "out": 75.5, "intv": 81.8, "inp": 596, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-        {"conc": 4, "out": 46.2, "intv": 99.3, "inp": 369, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-09"},
-      ],
+    "mi355x": {
+      "peaks": [{"id": "436616", "out": 968.36, "intv": 25.047, "p95": null, "fw": "mori-sglang", "prec": "fp4", "parallel": "1xDEP8+1xDEP8", "chips": 16, "conc": 512, "spec": "none", "draft": null, "off": "off", "date": "2026-07-22", "run": "29821778206/attempts/2"}, {"id": "441241", "out": 285.8523, "intv": 4.745, "p95": null, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 512, "spec": "mtp", "draft": null, "off": "off", "date": "2026-09-09", "run": "34287188950/attempts/5"}],
+      "matches": [
+        [{"id": "441327", "out": 194.6993, "intv": 53.056, "p95": null, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 32, "spec": "mtp", "draft": null, "off": "off", "date": "2026-09-09", "run": "34336290295/attempts/1"}, {"id": "441263", "out": 146.3402, "intv": 39.041, "p95": null, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 32, "spec": "mtp", "draft": null, "off": "off", "date": "2026-09-09", "run": "34287188950/attempts/5"}],
+        [{"id": "441319", "out": 149.3285, "intv": 82.433, "p95": null, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 16, "spec": "mtp", "draft": null, "off": "off", "date": "2026-09-09", "run": "34336290295/attempts/1"}, {"id": "441242", "out": 107.3695, "intv": 57.615, "p95": null, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 16, "spec": "mtp", "draft": null, "off": "off", "date": "2026-09-09", "run": "34287188950/attempts/5"}],
+        [{"id": "441328", "out": 50.3406, "intv": 110.294, "p95": null, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "mtp", "draft": null, "off": "off", "date": "2026-09-09", "run": "34336290295/attempts/1"}, {"id": "441252", "out": 46.2386, "intv": 99.253, "p95": null, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "mtp", "draft": null, "off": "off", "date": "2026-09-09", "run": "34287188950/attempts/5"}]
+      ]
     }
   },
-  dsv4_agentx: {
-    gb300: {
-      sglangPeak: {"conc": 880, "out": 3232.2, "intv": 62.2, "inp": 214047, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-23"},
-      vllmPeak: {"conc": 1152, "out": 2726.3, "intv": 62.0, "inp": 272065, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 28, "date": "2026-10-14"},
-      sglangFront: [
-        {"conc": 880, "out": 3232.2, "intv": 62.2, "inp": 214047, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-23"},
-        {"conc": 800, "out": 2223.5, "intv": 86.1, "inp": 223589, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 28, "date": "2026-10-23"},
-        {"conc": 720, "out": 1625.6, "intv": 106.7, "inp": 221581, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-10-23"},
-        {"conc": 300, "out": 744.3, "intv": 137.6, "inp": 201979, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-23"},
-        {"conc": 200, "out": 511.2, "intv": 149.5, "inp": 141758, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-23"},
-        {"conc": 160, "out": 422.7, "intv": 157.0, "inp": 114956, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-23"},
-        {"conc": 80, "out": 252.6, "intv": 170.1, "inp": 65182, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-23"},
-        {"conc": 4, "out": 52.2, "intv": 247.5, "inp": 7281, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-10-23"},
-        {"conc": 1, "out": 35.5, "intv": 279.3, "inp": 4805, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-10-23"},
-        {"conc": 1, "out": 18.4, "intv": 318.5, "inp": 2526, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-23"},
-      ],
-      vllmFront: [
-        {"conc": 1152, "out": 2726.3, "intv": 62.0, "inp": 272065, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 28, "date": "2026-10-14"},
-        {"conc": 1024, "out": 2008.7, "intv": 78.2, "inp": 269025, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-10-14"},
-        {"conc": 512, "out": 1073.3, "intv": 108.5, "inp": 279997, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-14"},
-        {"conc": 384, "out": 880.2, "intv": 113.4, "inp": 235375, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-14"},
-        {"conc": 128, "out": 327.4, "intv": 144.5, "inp": 164460, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 20, "date": "2026-10-14"},
-        {"conc": 4, "out": 49.7, "intv": 145.6, "inp": 6821, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-10-14"},
-        {"conc": 2, "out": 38.6, "intv": 237.0, "inp": 4609, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-10-14"},
-        {"conc": 1, "out": 30.1, "intv": 271.7, "inp": 3986, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-10-14"},
-        {"conc": 1, "out": 16.0, "intv": 302.1, "inp": 2128, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-14"},
-      ],
+  "dsv4_agentx": {
+    "gb300": {
+      "peaks": [{"id": "446261", "out": 3232.1834, "intv": 62.15, "p95": 15.55753, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "2xTP1PP8+1xDEP8", "chips": 24, "conc": 880, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-10-23", "run": "39763988786/attempts/2"}, {"id": "444884", "out": 2726.2834, "intv": 61.996, "p95": 15.58248, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP8+1xDEP12", "chips": 28, "conc": 1152, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-10-14", "run": "38198902881/attempts/1"}],
+      "matches": [
+        [{"id": "446257", "out": 52.1683, "intv": 247.525, "p95": 1.87617, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-23", "run": "39763988786/attempts/2"}, {"id": "444887", "out": 49.7055, "intv": 145.56, "p95": 2.35805, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-14", "run": "38198902881/attempts/1"}],
+        [{"id": "446256", "out": 35.4745, "intv": 279.33, "p95": 2.20555, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-23", "run": "39763988786/attempts/2"}, {"id": "444883", "out": 30.1378, "intv": 271.739, "p95": 23.90566, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-14", "run": "38198902881/attempts/1"}],
+        [{"id": "446258", "out": 18.3875, "intv": 318.471, "p95": 2.23509, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-23", "run": "39763988786/attempts/2"}, {"id": "444886", "out": 15.9581, "intv": 302.115, "p95": 23.75458, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-14", "run": "38198902881/attempts/1"}]
+      ]
     },
-    gb200: {
-      sglangPeak: {"conc": 1280, "out": 1098.3, "intv": 74.7, "inp": 144338, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 64, "date": "2026-10-12"},
-      vllmPeak: {"conc": 384, "out": 1597.2, "intv": 85.5, "inp": 209436, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "off", "chips": 16, "date": "2026-10-14"},
-      sglangFront: [
-        {"conc": 1280, "out": 1098.3, "intv": 74.7, "inp": 144338, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 64, "date": "2026-10-12"},
-        {"conc": 1024, "out": 965.5, "intv": 82.6, "inp": 128111, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 64, "date": "2026-10-12"},
-        {"conc": 768, "out": 790.2, "intv": 94.9, "inp": 105562, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 64, "date": "2026-10-12"},
-        {"conc": 128, "out": 320.4, "intv": 149.7, "inp": 77603, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-12"},
-        {"conc": 64, "out": 189.0, "intv": 164.2, "inp": 53008, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-12"},
-        {"conc": 4, "out": 27.4, "intv": 269.5, "inp": 3884, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-12"},
-        {"conc": 1, "out": 18.2, "intv": 304.0, "inp": 2455, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-12"},
-      ],
-      vllmFront: [
-        {"conc": 384, "out": 1597.2, "intv": 85.5, "inp": 209436, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "off", "chips": 16, "date": "2026-10-14"},
-        {"conc": 512, "out": 1122.5, "intv": 101.5, "inp": 197224, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "off", "chips": 28, "date": "2026-10-14"},
-        {"conc": 360, "out": 1054.2, "intv": 102.0, "inp": 211083, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "off", "chips": 20, "date": "2026-10-14"},
-        {"conc": 128, "out": 618.9, "intv": 112.5, "inp": 76692, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "off", "chips": 16, "date": "2026-10-14"},
-        {"conc": 64, "out": 347.6, "intv": 128.7, "inp": 47590, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "off", "chips": 16, "date": "2026-10-14"},
-        {"conc": 32, "out": 149.8, "intv": 155.8, "inp": 24719, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "off", "chips": 16, "date": "2026-10-14"},
-        {"conc": 8, "out": 45.4, "intv": 168.9, "inp": 5981, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-14"},
-        {"conc": 4, "out": 25.8, "intv": 187.6, "inp": 3606, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-14"},
-        {"conc": 1, "out": 15.8, "intv": 276.2, "inp": 2080, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-14"},
-      ],
+    "gb200": {
+      "peaks": [{"id": "444583", "out": 1098.2913, "intv": 74.738, "p95": 33.19917, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "2xDEP16+1xDEP32", "chips": 64, "conc": 1280, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-10-12", "run": "37656460117/attempts/1"}, {"id": "444912", "out": 1597.1791, "intv": 85.543, "p95": 10.63209, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "1xDEP8+1xDEP8", "chips": 16, "conc": 384, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-14", "run": "36425419107/attempts/3"}],
+      "matches": []
     },
-    b300: {
-      sglangPeak: {"conc": 240, "out": 962.6, "intv": 77.8, "inp": 131228, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-10-26"},
-      vllmPeak: {"conc": 288, "out": 660.8, "intv": 35.2, "inp": 88158, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-28"},
-      sglangFront: [
-        {"conc": 240, "out": 962.6, "intv": 77.8, "inp": 131228, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-10-26"},
-        {"conc": 64, "out": 361.2, "intv": 118.8, "inp": 49741, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-10-26"},
-        {"conc": 64, "out": 191.4, "intv": 132.8, "inp": 53934, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-26"},
-        {"conc": 8, "out": 94.1, "intv": 193.4, "inp": 12509, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-10-26"},
-        {"conc": 4, "out": 52.3, "intv": 240.4, "inp": 7440, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-10-26"},
-        {"conc": 1, "out": 18.4, "intv": 311.5, "inp": 2509, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-26"},
-      ],
-      vllmFront: [
-        {"conc": 288, "out": 660.8, "intv": 35.2, "inp": 88158, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-28"},
-        {"conc": 256, "out": 647.1, "intv": 42.4, "inp": 86160, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-28"},
-        {"conc": 192, "out": 563.1, "intv": 54.1, "inp": 74744, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-28"},
-        {"conc": 128, "out": 458.2, "intv": 68.4, "inp": 54714, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-28"},
-        {"conc": 96, "out": 388.1, "intv": 73.4, "inp": 47606, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-28"},
-        {"conc": 64, "out": 254.1, "intv": 78.9, "inp": 33077, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-28"},
-        {"conc": 8, "out": 90.2, "intv": 166.9, "inp": 11904, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-09-28"},
-        {"conc": 8, "out": 47.3, "intv": 201.2, "inp": 6316, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-28"},
-        {"conc": 4, "out": 26.7, "intv": 207.5, "inp": 3799, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-28"},
-        {"conc": 2, "out": 20.5, "intv": 269.5, "inp": 2489, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-28"},
-        {"conc": 1, "out": 16.4, "intv": 297.6, "inp": 2185, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-28"},
-      ],
+    "b300": {
+      "peaks": [{"id": "446500", "out": 962.5645, "intv": 77.76, "p95": 22.54027, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "1xDEP8+1xDEP8", "chips": 16, "conc": 240, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-10-26", "run": "39910889415/attempts/2"}, {"id": "443281", "out": 660.8266, "intv": 35.211, "p95": 58.90046, "fw": "vllm", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 288, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-09-28", "run": "36377107106/attempts/1"}],
+      "matches": []
     },
-    b200: {
-      sglangPeak: {"conc": 256, "out": 1037.4, "intv": 88.7, "inp": 70653, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-09-22"},
-      vllmPeak: {"conc": 160, "out": 523.0, "intv": 62.5, "inp": 67409, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-29"},
-      sglangFront: [
-        {"conc": 256, "out": 1037.4, "intv": 88.7, "inp": 70653, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-09-22"},
-        {"conc": 128, "out": 610.9, "intv": 117.6, "inp": 75436, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-09-22"},
-        {"conc": 64, "out": 362.8, "intv": 136.1, "inp": 49907, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-09-22"},
-        {"conc": 16, "out": 81.3, "intv": 137.7, "inp": 11887, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-16"},
-        {"conc": 10, "out": 59.0, "intv": 201.2, "inp": 7913, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-16"},
-        {"conc": 8, "out": 49.8, "intv": 219.3, "inp": 6701, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-22"},
-        {"conc": 5, "out": 32.9, "intv": 246.3, "inp": 4161, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-16"},
-        {"conc": 4, "out": 27.1, "intv": 252.5, "inp": 3882, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-22"},
-        {"conc": 4, "out": 25.8, "intv": 262.5, "inp": 3576, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-16"},
-        {"conc": 3, "out": 25.3, "intv": 270.3, "inp": 2705, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-16"},
-        {"conc": 1, "out": 18.1, "intv": 302.1, "inp": 2441, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-22"},
-      ],
-      vllmFront: [
-        {"conc": 160, "out": 523.0, "intv": 62.5, "inp": 67409, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-29"},
-        {"conc": 128, "out": 470.4, "intv": 71.5, "inp": 56078, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-29"},
-        {"conc": 96, "out": 395.5, "intv": 78.4, "inp": 48806, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-29"},
-        {"conc": 64, "out": 277.4, "intv": 95.7, "inp": 37294, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-29"},
-        {"conc": 48, "out": 195.9, "intv": 108.9, "inp": 29110, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-29"},
-        {"conc": 32, "out": 131.3, "intv": 122.5, "inp": 20859, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-29"},
-        {"conc": 14, "out": 75.8, "intv": 156.5, "inp": 9477, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 10, "out": 59.9, "intv": 223.2, "inp": 7981, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 4, "out": 27.6, "intv": 259.1, "inp": 3915, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 1, "out": 17.3, "intv": 302.1, "inp": 2336, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-      ],
+    "b200": {
+      "peaks": [{"id": "442880", "out": 1037.3651, "intv": 88.731, "p95": 18.2546, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "2xDEP8+1xDEP8", "chips": 24, "conc": 256, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-09-22", "run": "35345548475/attempts/1"}, {"id": "446840", "out": 522.9854, "intv": 62.461, "p95": 35.46051, "fw": "vllm", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 160, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-10-29", "run": "40585790288/attempts/1"}],
+      "matches": [
+        [{"id": "442279", "out": 425.9491, "intv": 63.251, "p95": 41.27371, "fw": "sglang", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 128, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-09-16", "run": "34603861241/attempts/1"}, {"id": "446838", "out": 470.449, "intv": 71.531, "p95": 35.47639, "fw": "vllm", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 128, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-10-29", "run": "40585790288/attempts/1"}],
+        [{"id": "442268", "out": 423.3447, "intv": 54.825, "p95": 72.53043, "fw": "sglang", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 160, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-09-16", "run": "34603861241/attempts/1"}, {"id": "446840", "out": 522.9854, "intv": 62.461, "p95": 35.46051, "fw": "vllm", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 160, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-10-29", "run": "40585790288/attempts/1"}],
+        [{"id": "442270", "out": 390.1509, "intv": 68.306, "p95": 25.34802, "fw": "sglang", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 96, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-09-16", "run": "34603861241/attempts/1"}, {"id": "446849", "out": 395.5076, "intv": 78.37, "p95": 29.72021, "fw": "vllm", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 96, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-10-29", "run": "40585790288/attempts/1"}],
+        [{"id": "442274", "out": 283.1735, "intv": 80.128, "p95": 10.46146, "fw": "sglang", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 64, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-09-16", "run": "34603861241/attempts/1"}, {"id": "446846", "out": 277.3858, "intv": 95.694, "p95": 21.66911, "fw": "vllm", "prec": "fp4", "parallel": "DEP8", "chips": 8, "conc": 64, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-10-29", "run": "40585790288/attempts/1"}],
+        [{"id": "442273", "out": 25.8041, "intv": 262.467, "p95": 1.75774, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-09-16", "run": "34603861241/attempts/1"}, {"id": "446845", "out": 27.5588, "intv": 259.067, "p95": 1.70184, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-29", "run": "40585790288/attempts/1"}],
+        [{"id": "442271", "out": 17.594, "intv": 294.118, "p95": 2.57249, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-09-16", "run": "34603861241/attempts/1"}, {"id": "446842", "out": 17.3123, "intv": 302.115, "p95": 6.09259, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-29", "run": "40585790288/attempts/1"}]
+      ]
     },
-    mi355x: {
-      sglangPeak: {"conc": 512, "out": 1228.6, "intv": 82.3, "inp": 158383, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-10-28"},
-      vllmPeak: {"conc": 192, "out": 206.1, "intv": 8.5, "inp": 27101, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-      sglangFront: [
-        {"conc": 512, "out": 1228.6, "intv": 82.3, "inp": 158383, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-10-28"},
-        {"conc": 384, "out": 1175.2, "intv": 90.1, "inp": 150619, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-10-28"},
-        {"conc": 256, "out": 949.1, "intv": 105.8, "inp": 128944, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-10-28"},
-        {"conc": 192, "out": 779.1, "intv": 117.1, "inp": 103477, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-10-28"},
-        {"conc": 48, "out": 232.9, "intv": 154.3, "inp": 69057, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-10-28"},
-        {"conc": 32, "out": 159.8, "intv": 190.8, "inp": 53851, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-10-28"},
-        {"conc": 16, "out": 85.5, "intv": 218.3, "inp": 26775, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-10-28"},
-        {"conc": 1, "out": 31.8, "intv": 247.5, "inp": 4235, "fw": "mori-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-28"},
-        {"conc": 1, "out": 17.0, "intv": 263.9, "inp": 2347, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-      ],
-      vllmFront: [
-        {"conc": 192, "out": 206.1, "intv": 8.5, "inp": 27101, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 128, "out": 202.5, "intv": 11.6, "inp": 23460, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 64, "out": 166.0, "intv": 25.5, "inp": 20137, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 56, "out": 156.6, "intv": 32.4, "inp": 20158, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 40, "out": 144.5, "intv": 52.2, "inp": 19508, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 32, "out": 119.9, "intv": 66.1, "inp": 18335, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 16, "out": 76.0, "intv": 110.7, "inp": 10641, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 8, "out": 45.8, "intv": 176.7, "inp": 6040, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 4, "out": 25.5, "intv": 223.7, "inp": 3502, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-        {"conc": 1, "out": 16.8, "intv": 282.5, "inp": 2310, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-10-29"},
-      ],
+    "h200": {
+      "peaks": [{"id": "442202", "out": 47.9075, "intv": 74.184, "p95": 65.60282, "fw": "dynamo-sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 16, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-09-16", "run": "34857875250/attempts/1"}, null],
+      "matches": []
+    },
+    "mi355x": {
+      "peaks": [{"id": "446791", "out": 1228.5976, "intv": 82.305, "p95": 92.57594, "fw": "mori-sglang", "prec": "fp4", "parallel": "1xDEP8+1xDPATP8", "chips": 16, "conc": 512, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-10-28", "run": "40473082761/attempts/4"}, {"id": "446926", "out": 206.126, "intv": 8.499, "p95": 14.71578, "fw": "vllm", "prec": "fp4", "parallel": "DPATP8", "chips": 8, "conc": 192, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-29", "run": "40260921924/attempts/3"}],
+      "matches": [
+        [{"id": "446918", "out": 82.7497, "intv": 158.983, "p95": 1.97114, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-29", "run": "40671566429/attempts/2"}, {"id": "446925", "out": 76.033, "intv": 110.742, "p95": 2.12484, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-29", "run": "40260921924/attempts/3"}],
+        [{"id": "446927", "out": 25.674, "intv": 247.525, "p95": 1.10499, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-29", "run": "40671566429/attempts/2"}, {"id": "446932", "out": 25.5278, "intv": 223.714, "p95": 2.02824, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-29", "run": "40260921924/attempts/3"}],
+        [{"id": "446919", "out": 16.9765, "intv": 263.852, "p95": 1.98394, "fw": "sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-29", "run": "40671566429/attempts/2"}, {"id": "446928", "out": 16.7992, "intv": 282.486, "p95": 1.95832, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-10-29", "run": "40260921924/attempts/3"}]
+      ]
     }
   },
-  kimi_k31_agentx: {
-    gb300: {
-      sglangPeak: {"conc": 960, "out": 1035.6, "intv": 63.8, "inp": 98223, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 68, "date": "2026-12-10"},
-      vllmPeak: {"conc": 752, "out": 848.1, "intv": 61.5, "inp": 84493, "fw": "llmd-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 56, "date": "2026-12-16"},
-      sglangFront: [
-        {"conc": 960, "out": 1035.6, "intv": 63.8, "inp": 98223, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 68, "date": "2026-12-10"},
-        {"conc": 520, "out": 538.8, "intv": 83.1, "inp": 95529, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 56, "date": "2026-12-10"},
-        {"conc": 300, "out": 351.7, "intv": 112.5, "inp": 96590, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 48, "date": "2026-12-10"},
-        {"conc": 104, "out": 119.7, "intv": 255.8, "inp": 80315, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 48, "date": "2026-12-10"},
-        {"conc": 64, "out": 85.1, "intv": 317.5, "inp": 60823, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 48, "date": "2026-12-10"},
-        {"conc": 44, "out": 52.8, "intv": 396.8, "inp": 39931, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 48, "date": "2026-12-10"},
-        {"conc": 24, "out": 27.7, "intv": 467.3, "inp": 23480, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 48, "date": "2026-12-10"},
-        {"conc": 16, "out": 15.5, "intv": 529.1, "inp": 14471, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 56, "date": "2026-12-10"},
-        {"conc": 1, "out": 10.7, "intv": 565.0, "inp": 1681, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "off", "chips": 16, "date": "2026-12-10"},
-      ],
-      vllmFront: [
-        {"conc": 960, "out": 841.5, "intv": 63.3, "inp": 113652, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 64, "date": "2026-12-06"},
-        {"conc": 448, "out": 510.5, "intv": 100.2, "inp": 91287, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 56, "date": "2026-12-06"},
-        {"conc": 448, "out": 480.9, "intv": 122.9, "inp": 128197, "fw": "llmd-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 48, "date": "2026-12-16"},
-        {"conc": 352, "out": 430.0, "intv": 130.0, "inp": 117515, "fw": "llmd-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 48, "date": "2026-12-16"},
-        {"conc": 104, "out": 126.6, "intv": 271.0, "inp": 86148, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 48, "date": "2026-12-06"},
-        {"conc": 46, "out": 57.8, "intv": 403.2, "inp": 44410, "fw": "llmd-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 48, "date": "2026-12-16"},
-        {"conc": 1, "out": 11.5, "intv": 653.6, "inp": 1925, "fw": "llmd-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-16"},
-      ],
+  "minimax_m31_agentx": {
+    "gb300": {
+      "peaks": [{"id": "450141", "out": 2684.3825, "intv": 243.902, "p95": 5.28862, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "4xDEP4+1xDEP16", "chips": 32, "conc": 950, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923809399/attempts/1"}, {"id": "450361", "out": 2583.2214, "intv": 266.667, "p95": 8.86818, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "4xDEP4+1xDEP16", "chips": 32, "conc": 950, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51187904632/attempts/1"}],
+      "matches": [
+        [{"id": "450141", "out": 2684.3825, "intv": 243.902, "p95": 5.28862, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "4xDEP4+1xDEP16", "chips": 32, "conc": 950, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923809399/attempts/1"}, {"id": "450361", "out": 2583.2214, "intv": 266.667, "p95": 8.86818, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "4xDEP4+1xDEP16", "chips": 32, "conc": 950, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51187904632/attempts/1"}],
+        [{"id": "450140", "out": 1721.3975, "intv": 279.33, "p95": 5.07552, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "2xDEP4+1xDEP16", "chips": 24, "conc": 590, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923809399/attempts/1"}, {"id": "450360", "out": 1713.9778, "intv": 321.543, "p95": 4.23242, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP4+1xDEP16", "chips": 24, "conc": 590, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51187904632/attempts/1"}],
+        [{"id": "450138", "out": 1019.4728, "intv": 289.855, "p95": 3.18915, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "1xDEP4+1xDEP16", "chips": 20, "conc": 340, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923809399/attempts/1"}, {"id": "450358", "out": 1023.0138, "intv": 380.228, "p95": 3.20776, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "1xDEP4+1xDEP16", "chips": 20, "conc": 340, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51187904632/attempts/1"}],
+        [{"id": "450137", "out": 786.4575, "intv": 314.465, "p95": 2.21802, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "1xDEP4+1xDEP16", "chips": 20, "conc": 260, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923809399/attempts/1"}, {"id": "450357", "out": 786.3441, "intv": 398.406, "p95": 2.23484, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "1xDEP4+1xDEP16", "chips": 20, "conc": 260, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51187904632/attempts/1"}],
+        [{"id": "450252", "out": 742.4201, "intv": 168.919, "p95": 1.64642, "fw": "sglang", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 36, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "51009645184/attempts/1"}, {"id": "450531", "out": 703.7915, "intv": 147.059, "p95": 5.15175, "fw": "vllm", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 36, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51341031142/attempts/1"}],
+        [{"id": "450242", "out": 657.8379, "intv": 170.648, "p95": 1.52962, "fw": "sglang", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 32, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "51009645184/attempts/1"}, {"id": "450530", "out": 617.6443, "intv": 157.48, "p95": 5.48605, "fw": "vllm", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 32, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51341031142/attempts/1"}],
+        [{"id": "450239", "out": 602.3861, "intv": 193.798, "p95": 1.38888, "fw": "sglang", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 28, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "51009645184/attempts/1"}, {"id": "450529", "out": 583.87, "intv": 199.203, "p95": 2.79527, "fw": "vllm", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 28, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51341031142/attempts/1"}],
+        [{"id": "450276", "out": 365.2421, "intv": 273.224, "p95": 1.51773, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 32, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "51009645184/attempts/1"}, {"id": "450535", "out": 341.9855, "intv": 243.309, "p95": 2.30289, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 32, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51341031142/attempts/1"}],
+        [{"id": "450136", "out": 221.8736, "intv": 598.802, "p95": 10.80734, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 18, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923809399/attempts/1"}, {"id": "450356", "out": 220.7563, "intv": 595.238, "p95": 11.02766, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 18, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51187904632/attempts/1"}],
+        [{"id": "450266", "out": 188.1767, "intv": 403.226, "p95": 1.20888, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "51009645184/attempts/1"}, {"id": "450532", "out": 186.215, "intv": 436.681, "p95": 1.74531, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51341031142/attempts/1"}],
+        [{"id": "450287", "out": 114.5128, "intv": 510.204, "p95": 1.09963, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "51009645184/attempts/1"}, {"id": "450539", "out": 113.9069, "intv": 529.101, "p95": 1.30498, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51341031142/attempts/1"}],
+        [{"id": "450282", "out": 65.803, "intv": 564.972, "p95": 1.3137, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "51009645184/attempts/1"}, {"id": "450537", "out": 64.1985, "intv": 571.429, "p95": 1.72871, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51341031142/attempts/1"}],
+        [{"id": "450269", "out": 45.6194, "intv": 704.225, "p95": 1.35121, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "51009645184/attempts/1"}, {"id": "450533", "out": 43.2137, "intv": 666.667, "p95": 1.59336, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51341031142/attempts/1"}],
+        [{"id": "450139", "out": 37.3194, "intv": 806.452, "p95": 0.30839, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923809399/attempts/1"}, {"id": "450359", "out": 38.4438, "intv": 854.701, "p95": 0.24402, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51187904632/attempts/1"}]
+      ]
     },
-    gb200: {
-      sglangPeak: {"conc": 200, "out": 360.1, "intv": 63.0, "inp": 45697, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 32, "date": "2026-11-13"},
-      vllmPeak: {"conc": 200, "out": 349.2, "intv": 65.9, "inp": 45206, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 32, "date": "2026-12-04"},
-      sglangFront: [
-        {"conc": 200, "out": 360.1, "intv": 63.0, "inp": 45697, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 32, "date": "2026-11-13"},
-        {"conc": 150, "out": 170.9, "intv": 77.6, "inp": 43073, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 48, "date": "2026-11-13"},
-        {"conc": 76, "out": 105.8, "intv": 101.2, "inp": 26834, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 48, "date": "2026-11-13"},
-        {"conc": 16, "out": 40.5, "intv": 151.1, "inp": 6103, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 32, "date": "2026-11-13"},
-        {"conc": 32, "out": 39.7, "intv": 153.1, "inp": 13438, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 48, "date": "2026-11-13"},
-        {"conc": 4, "out": 12.7, "intv": 230.9, "inp": 1726, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 16, "date": "2026-11-13"},
-        {"conc": 1, "out": 8.3, "intv": 263.2, "inp": 1116, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 16, "date": "2026-11-13"},
-      ],
-      vllmFront: [
-        {"conc": 160, "out": 346.3, "intv": 83.6, "inp": 46051, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 32, "date": "2026-12-04"},
-        {"conc": 210, "out": 209.0, "intv": 112.9, "inp": 56659, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 48, "date": "2026-12-04"},
-        {"conc": 170, "out": 195.1, "intv": 116.4, "inp": 53177, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 48, "date": "2026-12-04"},
-        {"conc": 64, "out": 185.1, "intv": 134.2, "inp": 25596, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 32, "date": "2026-12-04"},
-        {"conc": 32, "out": 84.8, "intv": 235.8, "inp": 14636, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 32, "date": "2026-12-04"},
-        {"conc": 8, "out": 26.9, "intv": 253.2, "inp": 3723, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-        {"conc": 4, "out": 15.8, "intv": 352.1, "inp": 2298, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-        {"conc": 1, "out": 10.4, "intv": 440.5, "inp": 1583, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-      ],
+    "gb200": {
+      "peaks": [{"id": "450315", "out": 2017.0748, "intv": 280.899, "p95": 16.88378, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "2xDEP8+1xDEP16", "chips": 32, "conc": 800, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923814271/attempts/1"}, {"id": "450440", "out": 1701.2115, "intv": 305.81, "p95": 42.22123, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP8+1xDEP16", "chips": 32, "conc": 800, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51227923432/attempts/1"}],
+      "matches": [
+        [{"id": "450315", "out": 2017.0748, "intv": 280.899, "p95": 16.88378, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "2xDEP8+1xDEP16", "chips": 32, "conc": 800, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923814271/attempts/1"}, {"id": "450440", "out": 1701.2115, "intv": 305.81, "p95": 42.22123, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP8+1xDEP16", "chips": 32, "conc": 800, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51227923432/attempts/1"}],
+        [{"id": "450316", "out": 1288.1433, "intv": 312.5, "p95": 11.87253, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "2xDEP8+1xDEP32", "chips": 48, "conc": 940, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923814271/attempts/1"}, {"id": "450441", "out": 1305.2735, "intv": 343.643, "p95": 9.22356, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP8+1xDEP32", "chips": 48, "conc": 940, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51227923432/attempts/1"}],
+        [{"id": "450279", "out": 690.3399, "intv": 333.333, "p95": 4.32394, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "1xDEP8+1xDEP32", "chips": 40, "conc": 460, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923814271/attempts/1"}, {"id": "450439", "out": 677.225, "intv": 398.406, "p95": 6.51109, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "1xDEP8+1xDEP32", "chips": 40, "conc": 460, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51227923432/attempts/1"}],
+        [{"id": "450193", "out": 322.0418, "intv": 127.551, "p95": 5.47681, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 32, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "51038394933/attempts/1"}, {"id": "450543", "out": 309.0925, "intv": 157.48, "p95": 8.02958, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 32, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51323750857/attempts/1"}],
+        [{"id": "450197", "out": 182.5428, "intv": 552.486, "p95": 7.02103, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 15, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923814271/attempts/1"}, {"id": "450436", "out": 185.8344, "intv": 613.497, "p95": 5.97059, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 15, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51227923432/attempts/1"}],
+        [{"id": "450178", "out": 187.6183, "intv": 396.825, "p95": 1.33035, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "51038394933/attempts/1"}, {"id": "450541", "out": 182.1307, "intv": 338.983, "p95": 2.14281, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51323750857/attempts/1"}],
+        [{"id": "450211", "out": 116.8257, "intv": 591.716, "p95": 2.54014, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923814271/attempts/1"}, {"id": "450438", "out": 118.5377, "intv": 653.595, "p95": 2.34618, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51227923432/attempts/1"}],
+        [{"id": "450259", "out": 114.2758, "intv": 500, "p95": 1.20935, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "51038394933/attempts/1"}, {"id": "450546", "out": 110.6287, "intv": 438.596, "p95": 1.52631, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51323750857/attempts/1"}],
+        [{"id": "450215", "out": 67.2522, "intv": 552.486, "p95": 1.31065, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "51038394933/attempts/1"}, {"id": "450544", "out": 63.6433, "intv": 526.316, "p95": 1.73237, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51323750857/attempts/1"}],
+        [{"id": "450203", "out": 47.4323, "intv": 666.667, "p95": 0.4154, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923814271/attempts/1"}, {"id": "450437", "out": 49.0701, "intv": 729.927, "p95": 0.3272, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51227923432/attempts/1"}],
+        [{"id": "450182", "out": 45.5448, "intv": 689.655, "p95": 1.38382, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "51038394933/attempts/1"}, {"id": "450542", "out": 42.3786, "intv": 588.235, "p95": 1.70218, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51323750857/attempts/1"}]
+      ]
     },
-    b300: {
-      sglangPeak: {"conc": 48, "out": 205.5, "intv": 95.0, "inp": 30615, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 16, "date": "2026-11-17"},
-      vllmPeak: {"conc": 660, "out": 477.4, "intv": 55.6, "inp": 80555, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 72, "date": "2026-12-04"},
-      sglangFront: [
-        {"conc": 48, "out": 205.5, "intv": 95.0, "inp": 30615, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 16, "date": "2026-11-17"},
-        {"conc": 56, "out": 146.2, "intv": 114.3, "inp": 40105, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 24, "date": "2026-11-17"},
-        {"conc": 24, "out": 62.7, "intv": 161.3, "inp": 20441, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 24, "date": "2026-11-17"},
-        {"conc": 4, "out": 26.4, "intv": 222.2, "inp": 3653, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 8, "date": "2026-12-23"},
-        {"conc": 4, "out": 25.2, "intv": 232.0, "inp": 3394, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 8, "date": "2026-11-17"},
-        {"conc": 2, "out": 20.3, "intv": 241.0, "inp": 2459, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 8, "date": "2026-12-23"},
-        {"conc": 1, "out": 17.0, "intv": 277.0, "inp": 2340, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "on", "chips": 8, "date": "2026-11-17"},
-      ],
-      vllmFront: [
-        {"conc": 660, "out": 477.4, "intv": 55.6, "inp": 80555, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 72, "date": "2026-12-04"},
-        {"conc": 264, "out": 361.6, "intv": 72.2, "inp": 75412, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 40, "date": "2026-12-04"},
-        {"conc": 64, "out": 190.1, "intv": 140.4, "inp": 53262, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 24, "date": "2026-12-04"},
-        {"conc": 48, "out": 94.4, "intv": 242.7, "inp": 43189, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 32, "date": "2026-12-04"},
-        {"conc": 20, "out": 38.8, "intv": 347.2, "inp": 18641, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 32, "date": "2026-12-04"},
-        {"conc": 1, "out": 19.8, "intv": 393.7, "inp": 2978, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-      ],
+    "b300": {
+      "peaks": [{"id": "450699", "out": 2588.874, "intv": 220.751, "p95": 3.3797, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "2xDEP4+1xDEP8", "chips": 16, "conc": 448, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-25", "run": "51555064048/attempts/3"}, {"id": "448854", "out": 2131.8237, "intv": 247.525, "p95": 5.3892, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP4+1xDEP8", "chips": 16, "conc": 384, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-04", "run": "46951324685/attempts/2"}],
+      "matches": [
+        [{"id": "450698", "out": 2206.78, "intv": 230.947, "p95": 2.75749, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "2xDEP4+1xDEP8", "chips": 16, "conc": 384, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-25", "run": "51555064048/attempts/3"}, {"id": "448854", "out": 2131.8237, "intv": 247.525, "p95": 5.3892, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP4+1xDEP8", "chips": 16, "conc": 384, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-04", "run": "46951324685/attempts/2"}],
+        [{"id": "450696", "out": 1483.1833, "intv": 255.754, "p95": 3.66246, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "1xDEP4+1xDEP8", "chips": 12, "conc": 256, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-25", "run": "51555064048/attempts/3"}, {"id": "448852", "out": 1445.6156, "intv": 277.778, "p95": 5.86424, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "1xDEP4+1xDEP8", "chips": 12, "conc": 256, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-04", "run": "46951324685/attempts/2"}],
+        [{"id": "450695", "out": 1100.8345, "intv": 283.286, "p95": 3.99016, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "1xDEP4+1xDEP8", "chips": 12, "conc": 192, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-25", "run": "51555064048/attempts/3"}, {"id": "448851", "out": 1018.6606, "intv": 321.543, "p95": 16.09869, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "1xDEP4+1xDEP8", "chips": 12, "conc": 192, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-04", "run": "46951324685/attempts/2"}],
+        [{"id": "450281", "out": 909.4333, "intv": 119.76, "p95": 4.3703, "fw": "sglang", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 48, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923828752/attempts/2"}, {"id": "450402", "out": 910.3029, "intv": 120.919, "p95": 6.08516, "fw": "vllm", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 48, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51233228044/attempts/1"}],
+        [{"id": "450257", "out": 811.0662, "intv": 152.905, "p95": 2.23492, "fw": "sglang", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 40, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923828752/attempts/2"}, {"id": "450401", "out": 806.9687, "intv": 150.83, "p95": 2.26254, "fw": "vllm", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 40, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51233228044/attempts/1"}],
+        [{"id": "450237", "out": 653.1588, "intv": 162.075, "p95": 1.643, "fw": "sglang", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 32, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923828752/attempts/2"}, {"id": "450400", "out": 649.9113, "intv": 177.936, "p95": 2.13575, "fw": "vllm", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 32, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51233228044/attempts/1"}],
+        [{"id": "450229", "out": 523.8027, "intv": 226.244, "p95": 2.25271, "fw": "sglang", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 24, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923828752/attempts/2"}, {"id": "450399", "out": 525.0463, "intv": 215.054, "p95": 1.77361, "fw": "vllm", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 24, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51233228044/attempts/1"}],
+        [{"id": "450305", "out": 453.8321, "intv": 274.725, "p95": 2.13243, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 40, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923828752/attempts/2"}, {"id": "450407", "out": 448.7649, "intv": 255.754, "p95": 2.0771, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 40, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51233228044/attempts/1"}],
+        [{"id": "450304", "out": 362.7235, "intv": 268.097, "p95": 1.5487, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 32, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923828752/attempts/2"}, {"id": "450406", "out": 347.823, "intv": 284.9, "p95": 2.01674, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 32, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51233228044/attempts/1"}],
+        [{"id": "450301", "out": 274.2493, "intv": 344.828, "p95": 1.70365, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 24, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923828752/attempts/2"}, {"id": "450405", "out": 274.2223, "intv": 342.466, "p95": 1.74825, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 24, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-23", "run": "51233228044/attempts/1"}],
+        [{"id": "450694", "out": 238.0842, "intv": 442.478, "p95": 2.74751, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 20, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-25", "run": "51555064048/attempts/3"}, {"id": "448850", "out": 238.2304, "intv": 462.963, "p95": 2.60545, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 20, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-04", "run": "46951324685/attempts/2"}],
+        [{"id": "450294", "out": 189.0627, "intv": 390.625, "p95": 1.21041, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923828752/attempts/2"}, {"id": "450403", "out": 185.8993, "intv": 413.223, "p95": 1.63143, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51233228044/attempts/1"}],
+        [{"id": "450313", "out": 114.0103, "intv": 485.437, "p95": 1.22601, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923828752/attempts/2"}, {"id": "450411", "out": 113.8101, "intv": 510.204, "p95": 1.27736, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51233228044/attempts/1"}],
+        [{"id": "450307", "out": 68.8933, "intv": 540.541, "p95": 1.32054, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923828752/attempts/2"}, {"id": "450409", "out": 64.7293, "intv": 581.395, "p95": 1.52612, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51233228044/attempts/1"}],
+        [{"id": "450296", "out": 45.5799, "intv": 684.932, "p95": 1.40971, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923828752/attempts/2"}, {"id": "450404", "out": 43.1841, "intv": 621.118, "p95": 1.49633, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51233228044/attempts/1"}],
+        [{"id": "450697", "out": 42.2268, "intv": 862.069, "p95": 3.46492, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 5, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-25", "run": "51555064048/attempts/3"}, {"id": "448853", "out": 41.9335, "intv": 826.446, "p95": 4.07016, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 5, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-04", "run": "46951324685/attempts/2"}]
+      ]
     },
-    b200: {
-      sglangPeak: {"conc": 28, "out": 51.9, "intv": 57.0, "inp": 7341, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "off", "chips": 16, "date": "2026-11-11"},
-      vllmPeak: {"conc": 64, "out": 96.7, "intv": 32.1, "inp": 11956, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-      sglangFront: [
-        {"conc": 28, "out": 51.9, "intv": 57.0, "inp": 7341, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "off", "chips": 16, "date": "2026-11-11"},
-        {"conc": 24, "out": 48.1, "intv": 61.6, "inp": 6777, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "off", "chips": 16, "date": "2026-11-11"},
-        {"conc": 20, "out": 43.3, "intv": 76.8, "inp": 6097, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "off", "chips": 16, "date": "2026-11-11"},
-        {"conc": 16, "out": 35.0, "intv": 83.6, "inp": 4748, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "off", "chips": 16, "date": "2026-11-11"},
-        {"conc": 12, "out": 27.4, "intv": 110.7, "inp": 3402, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "off", "chips": 16, "date": "2026-11-11"},
-        {"conc": 4, "out": 10.9, "intv": 160.8, "inp": 1446, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "off", "chips": 16, "date": "2026-11-11"},
-        {"conc": 2, "out": 8.4, "intv": 169.2, "inp": 954, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "off", "chips": 16, "date": "2026-11-11"},
-        {"conc": 1, "out": 7.1, "intv": 182.5, "inp": 882, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview", "off": "off", "chips": 16, "date": "2026-11-11"},
-      ],
-      vllmFront: [
-        {"conc": 64, "out": 96.7, "intv": 32.1, "inp": 11956, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-        {"conc": 48, "out": 79.3, "intv": 46.6, "inp": 11531, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-        {"conc": 32, "out": 63.4, "intv": 69.1, "inp": 10049, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-        {"conc": 28, "out": 60.9, "intv": 75.6, "inp": 9323, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-        {"conc": 24, "out": 56.3, "intv": 90.3, "inp": 8646, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-        {"conc": 20, "out": 51.4, "intv": 109.2, "inp": 7458, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-        {"conc": 16, "out": 41.2, "intv": 135.1, "inp": 6213, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 16, "date": "2026-12-04"},
-        {"conc": 12, "out": 31.5, "intv": 186.6, "inp": 4022, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Pro-CSplash", "off": "on", "chips": 16, "date": "2026-12-21"},
-        {"conc": 8, "out": 26.2, "intv": 220.3, "inp": 3623, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Pro-CSplash", "off": "on", "chips": 16, "date": "2026-12-21"},
-        {"conc": 4, "out": 14.4, "intv": 299.4, "inp": 2125, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Pro-CSplash", "off": "on", "chips": 16, "date": "2026-12-21"},
-        {"conc": 2, "out": 11.4, "intv": 323.6, "inp": 1493, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Pro-CSplash", "off": "on", "chips": 16, "date": "2026-12-21"},
-        {"conc": 1, "out": 9.8, "intv": 362.3, "inp": 1453, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Pro-CSplash", "off": "on", "chips": 16, "date": "2026-12-21"},
-      ],
+    "b200": {
+      "peaks": [{"id": "450199", "out": 649.3349, "intv": 97.371, "p95": 13.15546, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 64, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923822163/attempts/2"}, {"id": "449568", "out": 1648.1722, "intv": 268.097, "p95": 4.93284, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP4+1xDEP8", "chips": 16, "conc": 288, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-15", "run": "48370151103/attempts/2"}],
+      "matches": [
+        [{"id": "450190", "out": 636.5342, "intv": 134.771, "p95": 2.65753, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 56, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923822163/attempts/2"}, {"id": "449527", "out": 621.3546, "intv": 149.477, "p95": 4.96072, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 56, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-14", "run": "48810256770/attempts/2"}],
+        [{"id": "450183", "out": 546.5013, "intv": 183.486, "p95": 1.55402, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 48, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923822163/attempts/2"}, {"id": "449525", "out": 533.6023, "intv": 200, "p95": 2.90496, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 48, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-14", "run": "48810256770/attempts/2"}],
+        [{"id": "450177", "out": 455.2092, "intv": 230.415, "p95": 1.31043, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 40, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923822163/attempts/2"}, {"id": "449524", "out": 447.7615, "intv": 245.098, "p95": 2.15237, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 40, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-14", "run": "48810256770/attempts/2"}],
+        [{"id": "450171", "out": 361.4814, "intv": 261.78, "p95": 1.41673, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 32, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50923822163/attempts/2"}, {"id": "449523", "out": 347.2824, "intv": 282.486, "p95": 2.07408, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 32, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-14", "run": "48810256770/attempts/2"}],
+        [{"id": "450165", "out": 187.257, "intv": 375.94, "p95": 1.26772, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923822163/attempts/2"}, {"id": "449520", "out": 184.7702, "intv": 393.701, "p95": 1.6824, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-14", "run": "48810256770/attempts/2"}],
+        [{"id": "450225", "out": 114.1952, "intv": 480.769, "p95": 1.05214, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923822163/attempts/2"}, {"id": "449528", "out": 112.9453, "intv": 469.484, "p95": 1.20903, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-14", "run": "48810256770/attempts/2"}],
+        [{"id": "450187", "out": 65.15, "intv": 534.759, "p95": 1.24646, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923822163/attempts/2"}, {"id": "449526", "out": 64.4813, "intv": 510.204, "p95": 1.50583, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-14", "run": "48810256770/attempts/2"}],
+        [{"id": "450168", "out": 45.5153, "intv": 671.141, "p95": 1.31567, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50923822163/attempts/2"}, {"id": "449521", "out": 42.4994, "intv": 555.556, "p95": 1.31178, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-14", "run": "48810256770/attempts/2"}]
+      ]
     },
-    mi355x: {
-      sglangPeak: {"conc": 96, "out": 208.7, "intv": 33.6, "inp": 29449, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 8, "date": "2026-12-24"},
-      vllmPeak: {"conc": 264, "out": 317.1, "intv": 64.0, "inp": 65233, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 40, "date": "2026-12-04"},
-      sglangFront: [
-        {"conc": 96, "out": 208.7, "intv": 33.6, "inp": 29449, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 8, "date": "2026-12-24"},
-        {"conc": 88, "out": 194.3, "intv": 35.6, "inp": 27180, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 8, "date": "2026-12-24"},
-        {"conc": 72, "out": 187.8, "intv": 41.7, "inp": 26378, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 8, "date": "2026-12-24"},
-        {"conc": 48, "out": 148.1, "intv": 69.2, "inp": 22251, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 8, "date": "2026-12-24"},
-        {"conc": 32, "out": 97.7, "intv": 113.5, "inp": 14827, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 8, "date": "2026-12-24"},
-        {"conc": 16, "out": 72.8, "intv": 139.9, "inp": 10368, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 8, "date": "2026-12-24"},
-        {"conc": 4, "out": 22.8, "intv": 306.7, "inp": 3250, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "off", "chips": 8, "date": "2026-12-24"},
-        {"conc": 1, "out": 18.2, "intv": 311.5, "inp": 2485, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "off", "chips": 8, "date": "2026-12-24"},
-      ],
-      vllmFront: [
-        {"conc": 264, "out": 317.1, "intv": 64.0, "inp": 65233, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 40, "date": "2026-12-04"},
-        {"conc": 64, "out": 171.2, "intv": 114.9, "inp": 47171, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 24, "date": "2026-12-04"},
-        {"conc": 48, "out": 81.5, "intv": 165.8, "inp": 36974, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "on", "chips": 32, "date": "2026-12-04"},
-        {"conc": 16, "out": 43.0, "intv": 282.5, "inp": 13601, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "off", "chips": 24, "date": "2026-12-04"},
-        {"conc": 8, "out": 37.9, "intv": 337.8, "inp": 4743, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "Kimi-K3.1-Pro-DSpark", "off": "off", "chips": 16, "date": "2026-12-04"},
-      ],
+    "h200": {
+      "peaks": [null, {"id": "450365", "out": 90.7742, "intv": 96.246, "p95": 11.24265, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 20, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-23", "run": "51193249544/attempts/1"}],
+      "matches": []
     },
-    vr200: {
-      sglangPeak: {"conc": 1100, "out": 2455.8, "intv": 154.1, "inp": 221138, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 40, "date": "2026-12-11"},
-      vllmPeak: {"conc": 2176, "out": 2535.6, "intv": 137.9, "inp": 349022, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "kimi-k3.1-pro-dspark", "off": "on", "chips": 64, "date": "2026-12-07"},
-      sglangFront: [
-        {"conc": 1100, "out": 2455.8, "intv": 154.1, "inp": 221138, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 40, "date": "2026-12-11"},
-        {"conc": 850, "out": 2259.7, "intv": 179.9, "inp": 209294, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 40, "date": "2026-12-11"},
-        {"conc": 507, "out": 1432.3, "intv": 239.2, "inp": 199839, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 32, "date": "2026-12-11"},
-        {"conc": 245, "out": 717.6, "intv": 297.6, "inp": 210142, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 24, "date": "2026-12-11"},
-        {"conc": 195, "out": 192.1, "intv": 448.4, "inp": 168687, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 56, "date": "2026-12-11"},
-        {"conc": 68, "out": 80.7, "intv": 689.7, "inp": 68701, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "on", "chips": 56, "date": "2026-12-11"},
-        {"conc": 1, "out": 12.5, "intv": 1000, "inp": 2014, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dflash", "draft": "Kimi-K3.1-Dflash2-Preview-v2", "off": "off", "chips": 16, "date": "2026-12-11"},
-      ],
-      vllmFront: [
-        {"conc": 2176, "out": 2535.6, "intv": 137.9, "inp": 349022, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "kimi-k3.1-pro-dspark", "off": "on", "chips": 64, "date": "2026-12-07"},
-        {"conc": 1536, "out": 2041.1, "intv": 186.2, "inp": 286381, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "kimi-k3.1-pro-dspark", "off": "on", "chips": 64, "date": "2026-12-07"},
-        {"conc": 768, "out": 1090.1, "intv": 257.1, "inp": 308289, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "kimi-k3.1-pro-dspark", "off": "on", "chips": 48, "date": "2026-12-07"},
-        {"conc": 512, "out": 750.9, "intv": 287.4, "inp": 211173, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "kimi-k3.1-pro-dspark", "off": "on", "chips": 48, "date": "2026-12-07"},
-        {"conc": 48, "out": 156.8, "intv": 483.1, "inp": 48016, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "kimi-k3.1-pro-dspark", "off": "on", "chips": 24, "date": "2026-12-07"},
-        {"conc": 48, "out": 80.5, "intv": 671.1, "inp": 49185, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "kimi-k3.1-pro-dspark", "off": "on", "chips": 40, "date": "2026-12-07"},
-        {"conc": 16, "out": 25.3, "intv": 869.6, "inp": 15722, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "kimi-k3.1-pro-dspark", "off": "on", "chips": 40, "date": "2026-12-07"},
-        {"conc": 1, "out": 12.9, "intv": 877.2, "inp": 2036, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "kimi-k3.1-pro-dspark", "off": "off", "chips": 16, "date": "2026-12-07"},
-      ],
+    "h100": {
+      "peaks": [null, {"id": "448251", "out": 52.7685, "intv": 147.493, "p95": 14.49899, "fw": "vllm", "prec": "fp4", "parallel": "TP8", "chips": 8, "conc": 10, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-11-18", "run": "44212556803/attempts/1"}],
+      "matches": []
+    },
+    "mi355x": {
+      "peaks": [{"id": "450238", "out": 654.2214, "intv": 80.972, "p95": 1.70703, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 64, "spec": "dspark", "draft": "native", "off": "dram", "date": "2026-12-22", "run": "50966545526/attempts/3"}, {"id": "449351", "out": 1049.9299, "intv": 112.36, "p95": 1.5095, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 96, "spec": "dspark", "draft": "native", "off": "dram-nvme", "date": "2026-12-11", "run": "48256787494/attempts/1"}],
+      "matches": [
+        [{"id": "450195", "out": 181.7088, "intv": 289.017, "p95": 1.16701, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50966545526/attempts/3"}, {"id": "449343", "out": 192.6272, "intv": 495.05, "p95": 0.45212, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 16, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-11", "run": "48256787494/attempts/1"}],
+        [{"id": "450244", "out": 110.6309, "intv": 370.37, "p95": 0.78427, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50966545526/attempts/3"}, {"id": "449349", "out": 117.8241, "intv": 598.802, "p95": 0.36915, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 8, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-11", "run": "48256787494/attempts/1"}],
+        [{"id": "450231", "out": 63.0707, "intv": 411.523, "p95": 0.95977, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50966545526/attempts/3"}, {"id": "449347", "out": 69.9557, "intv": 671.141, "p95": 0.36894, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 4, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-11", "run": "48256787494/attempts/1"}],
+        [{"id": "450209", "out": 48.3118, "intv": 442.478, "p95": 0.95284, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 2, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50966545526/attempts/3"}, {"id": "449345", "out": 54.0436, "intv": 694.444, "p95": 0.39965, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 2, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-11", "run": "48256787494/attempts/1"}],
+        [{"id": "450202", "out": 41.3083, "intv": 454.545, "p95": 1.18509, "fw": "sglang", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-22", "run": "50966545526/attempts/3"}, {"id": "449344", "out": 46.7745, "intv": 689.655, "p95": 0.42312, "fw": "vllm", "prec": "fp4", "parallel": "TP4", "chips": 4, "conc": 1, "spec": "dspark", "draft": "native", "off": "none", "date": "2026-12-11", "run": "48256787494/attempts/1"}]
+      ]
+    },
+    "vr200": {
+      "peaks": [null, {"id": "448004", "out": 3533.298, "intv": 416.667, "p95": 21.26706, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "4xDEP2+1xDEP8", "chips": 16, "conc": 640, "spec": "dspark", "draft": "/model/dspark", "off": "dram", "date": "2026-11-11", "run": null}],
+      "matches": []
     }
   },
-  minimax_m31_agentx: {
-    gb300: {
-      sglangPeak: {"conc": 950, "out": 2684.4, "intv": 243.9, "inp": 378839, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-22"},
-      vllmPeak: {"conc": 950, "out": 2583.2, "intv": 266.7, "inp": 358776, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-23"},
-      sglangFront: [
-        {"conc": 950, "out": 2684.4, "intv": 243.9, "inp": 378839, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-22"},
-        {"conc": 590, "out": 1721.4, "intv": 279.3, "inp": 488020, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-12-22"},
-        {"conc": 340, "out": 1019.5, "intv": 289.9, "inp": 580300, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 20, "date": "2026-12-22"},
-        {"conc": 260, "out": 786.5, "intv": 314.5, "inp": 467700, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 20, "date": "2026-12-22"},
-        {"conc": 32, "out": 362.8, "intv": 316.5, "inp": 60782, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-        {"conc": 24, "out": 276.2, "intv": 375.9, "inp": 46615, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-        {"conc": 18, "out": 221.9, "intv": 598.8, "inp": 34924, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 1, "out": 45.6, "intv": 704.2, "inp": 7604, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 4, "out": 37.3, "intv": 806.5, "inp": 5484, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-22"},
-      ],
-      vllmFront: [
-        {"conc": 950, "out": 2583.2, "intv": 266.7, "inp": 358776, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-23"},
-        {"conc": 590, "out": 1714.0, "intv": 321.5, "inp": 488068, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-12-23"},
-        {"conc": 340, "out": 1023.0, "intv": 380.2, "inp": 581458, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 20, "date": "2026-12-23"},
-        {"conc": 260, "out": 786.3, "intv": 398.4, "inp": 467932, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 20, "date": "2026-12-23"},
-        {"conc": 18, "out": 220.8, "intv": 595.2, "inp": 34637, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 1, "out": 43.2, "intv": 666.7, "inp": 6922, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 4, "out": 38.4, "intv": 854.7, "inp": 5639, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-23"},
-      ],
+  "kimi_k31_agentx": {
+    "gb300": {
+      "peaks": [{"id": "449313", "out": 1035.5973, "intv": 63.776, "p95": 16.0377, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "5xDEP8/DCP2+1xDEP28/DCP2", "chips": 68, "conc": 960, "spec": "dflash", "draft": "RadixArk/Kimi-K3.1-Dflash2-Preview-v2", "off": "dram", "date": "2026-12-10", "run": "47977614604/attempts/3"}, {"id": "449665", "out": 848.1498, "intv": 61.501, "p95": 21.24339, "fw": "llmd-vllm", "prec": "fp4", "parallel": "1xDEP8PP4+1xDEP24", "chips": 56, "conc": 752, "spec": "dspark", "draft": "Inferact/Kimi-K3.1-Pro-DSpark", "off": "dram", "date": "2026-12-16", "run": "49606289049/attempts/1"}],
+      "matches": []
     },
-    gb200: {
-      sglangPeak: {"conc": 800, "out": 2017.1, "intv": 280.9, "inp": 274532, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-22"},
-      vllmPeak: {"conc": 800, "out": 1701.2, "intv": 305.8, "inp": 220438, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-23"},
-      sglangFront: [
-        {"conc": 800, "out": 2017.1, "intv": 280.9, "inp": 274532, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-22"},
-        {"conc": 640, "out": 1857.5, "intv": 289.0, "inp": 265644, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-22"},
-        {"conc": 940, "out": 1288.1, "intv": 312.5, "inp": 360372, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 48, "date": "2026-12-22"},
-        {"conc": 320, "out": 973.8, "intv": 326.8, "inp": 277088, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 24, "date": "2026-12-22"},
-        {"conc": 460, "out": 690.3, "intv": 333.3, "inp": 389952, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 40, "date": "2026-12-22"},
-        {"conc": 16, "out": 187.6, "intv": 396.8, "inp": 29000, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 15, "out": 182.5, "intv": 552.5, "inp": 24232, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 8, "out": 116.8, "intv": 591.7, "inp": 16919, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 1, "out": 47.4, "intv": 666.7, "inp": 7892, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 1, "out": 45.5, "intv": 689.7, "inp": 7562, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-      ],
-      vllmFront: [
-        {"conc": 800, "out": 1701.2, "intv": 305.8, "inp": 220438, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 32, "date": "2026-12-23"},
-        {"conc": 940, "out": 1305.3, "intv": 343.6, "inp": 362178, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 48, "date": "2026-12-23"},
-        {"conc": 460, "out": 677.2, "intv": 398.4, "inp": 372318, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 40, "date": "2026-12-23"},
-        {"conc": 15, "out": 185.8, "intv": 613.5, "inp": 24827, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 8, "out": 118.5, "intv": 653.6, "inp": 17399, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 1, "out": 49.1, "intv": 729.9, "inp": 8034, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-      ],
+    "gb200": {
+      "peaks": [{"id": "448114", "out": 360.0824, "intv": 63.012, "p95": 9.18205, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "1xEP2PP2/DCP8+1xTEP16/DCP8", "chips": 32, "conc": 200, "spec": "dflash", "draft": "RadixArk/Kimi-K3.1-Dflash2-Preview", "off": "dram", "date": "2026-11-13", "run": "43177885534/attempts/1"}, {"id": "448902", "out": 349.2274, "intv": 65.876, "p95": 32.40576, "fw": "vllm", "prec": "fp4", "parallel": "1xTEP8PP2/DCP8+1xDEP16/DCP8", "chips": 32, "conc": 200, "spec": "dspark", "draft": "Inferact/Kimi-K3.1-Pro-DSpark", "off": "dram", "date": "2026-12-04", "run": "47018574853/attempts/3"}],
+      "matches": []
     },
-    b300: {
-      sglangPeak: {"conc": 448, "out": 2588.9, "intv": 220.8, "inp": 358542, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-12-25"},
-      vllmPeak: {"conc": 384, "out": 2131.8, "intv": 247.5, "inp": 298679, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-12-04"},
-      sglangFront: [
-        {"conc": 448, "out": 2588.9, "intv": 220.8, "inp": 358542, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-12-25"},
-        {"conc": 384, "out": 2206.8, "intv": 230.9, "inp": 312120, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-12-25"},
-        {"conc": 256, "out": 1483.2, "intv": 255.8, "inp": 436353, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-12-25"},
-        {"conc": 192, "out": 1100.8, "intv": 283.3, "inp": 321148, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-12-25"},
-        {"conc": 32, "out": 360.0, "intv": 300.3, "inp": 60375, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-        {"conc": 24, "out": 274.2, "intv": 344.8, "inp": 46118, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-        {"conc": 20, "out": 238.1, "intv": 442.5, "inp": 38252, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-25"},
-        {"conc": 18, "out": 219.2, "intv": 574.7, "inp": 34332, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-25"},
-        {"conc": 1, "out": 45.6, "intv": 684.9, "inp": 7523, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 5, "out": 42.2, "intv": 862.1, "inp": 5562, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-25"},
-      ],
-      vllmFront: [
-        {"conc": 384, "out": 2131.8, "intv": 247.5, "inp": 298679, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-12-04"},
-        {"conc": 256, "out": 1445.6, "intv": 277.8, "inp": 417837, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-12-04"},
-        {"conc": 192, "out": 1018.7, "intv": 321.5, "inp": 290242, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-12-04"},
-        {"conc": 24, "out": 274.2, "intv": 342.5, "inp": 46026, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-23"},
-        {"conc": 20, "out": 238.2, "intv": 463.0, "inp": 38263, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-04"},
-        {"conc": 17, "out": 206.4, "intv": 588.2, "inp": 31736, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-04"},
-        {"conc": 1, "out": 43.2, "intv": 621.1, "inp": 6888, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-23"},
-        {"conc": 5, "out": 41.9, "intv": 826.4, "inp": 5531, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-04"},
-      ],
+    "b300": {
+      "peaks": [{"id": "448193", "out": 205.5451, "intv": 94.967, "p95": 7.55099, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "1xEP2/DCP8+1xEP2/DCP8", "chips": 16, "conc": 48, "spec": "dflash", "draft": "RadixArk/Kimi-K3.1-Dflash2-Preview", "off": "dram", "date": "2026-11-17", "run": "43835221171/attempts/2"}, {"id": "448879", "out": 477.3769, "intv": 55.586, "p95": 12.5586, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "4xTEP8/DCP8+5xTP8/DCP8", "chips": 72, "conc": 660, "spec": "dspark", "draft": "Inferact/Kimi-K3.1-Pro-DSpark", "off": "dram", "date": "2026-12-04", "run": "46839455148/attempts/1"}],
+      "matches": []
     },
-    b200: {
-      sglangPeak: {"conc": 64, "out": 649.3, "intv": 97.4, "inp": 88809, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-      vllmPeak: {"conc": 288, "out": 1648.2, "intv": 268.1, "inp": 236165, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-12-15"},
-      sglangFront: [
-        {"conc": 64, "out": 649.3, "intv": 97.4, "inp": 88809, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-        {"conc": 56, "out": 636.5, "intv": 134.8, "inp": 89603, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-        {"conc": 48, "out": 546.5, "intv": 183.5, "inp": 82871, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-        {"conc": 40, "out": 455.2, "intv": 230.4, "inp": 70436, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-        {"conc": 32, "out": 361.5, "intv": 261.8, "inp": 60848, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-        {"conc": 16, "out": 187.3, "intv": 375.9, "inp": 29018, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 8, "out": 114.2, "intv": 480.8, "inp": 16140, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 4, "out": 65.2, "intv": 534.8, "inp": 9435, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 1, "out": 45.5, "intv": 671.1, "inp": 7557, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-      ],
-      vllmFront: [
-        {"conc": 288, "out": 1648.2, "intv": 268.1, "inp": 236165, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-12-15"},
-        {"conc": 256, "out": 1487.6, "intv": 277.8, "inp": 216526, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-12-15"},
-        {"conc": 192, "out": 1102.6, "intv": 295.9, "inp": 161483, "fw": "dynamo-vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 16, "date": "2026-12-15"},
-        {"conc": 24, "out": 271.3, "intv": 310.6, "inp": 45383, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-14"},
-        {"conc": 20, "out": 238.0, "intv": 454.5, "inp": 38206, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-15"},
-        {"conc": 8, "out": 118.6, "intv": 636.9, "inp": 17238, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-15"},
-        {"conc": 8, "out": 60.0, "intv": 787.4, "inp": 8928, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-15"},
-        {"conc": 1, "out": 25.3, "intv": 854.7, "inp": 4064, "fw": "dynamo-vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 8, "date": "2026-12-15"},
-      ],
+    "b200": {
+      "peaks": [{"id": "448010", "out": 51.928, "intv": 57.045, "p95": 5.68243, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "EP4/DCP8", "chips": 16, "conc": 28, "spec": "dflash", "draft": "RadixArk/Kimi-K3.1-Dflash2-Preview", "off": "none", "date": "2026-11-11", "run": "42932130835/attempts/1"}, {"id": "448872", "out": 96.6895, "intv": 32.144, "p95": 7.09773, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "TP8PP2/DCP8", "chips": 16, "conc": 64, "spec": "dspark", "draft": "Inferact/Kimi-K3.1-Pro-DSpark", "off": "dram", "date": "2026-12-04", "run": "47137460851/attempts/5"}],
+      "matches": []
     },
-    mi355x: {
-      sglangPeak: {"conc": 64, "out": 654.2, "intv": 81.0, "inp": 89793, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-      vllmPeak: {"conc": 96, "out": 1049.9, "intv": 112.4, "inp": 134322, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-11"},
-      sglangFront: [
-        {"conc": 64, "out": 654.2, "intv": 81.0, "inp": 89793, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-        {"conc": 48, "out": 508.6, "intv": 133.7, "inp": 75750, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-22"},
-        {"conc": 32, "out": 335.5, "intv": 179.5, "inp": 57718, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 16, "out": 181.7, "intv": 289.0, "inp": 28395, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 8, "out": 110.6, "intv": 370.4, "inp": 15309, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 4, "out": 63.1, "intv": 411.5, "inp": 9101, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 2, "out": 48.3, "intv": 442.5, "inp": 6520, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-        {"conc": 1, "out": 41.3, "intv": 454.5, "inp": 6288, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-22"},
-      ],
-      vllmFront: [
-        {"conc": 96, "out": 1049.9, "intv": 112.4, "inp": 134322, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-11"},
-        {"conc": 64, "out": 781.8, "intv": 150.2, "inp": 111293, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "on", "chips": 4, "date": "2026-12-11"},
-        {"conc": 80, "out": 561.6, "intv": 383.1, "inp": 150311, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-12-11"},
-        {"conc": 56, "out": 375.4, "intv": 456.6, "inp": 112593, "fw": "vllm", "prec": "fp4", "disagg": true, "spec": "dspark", "draft": "native", "off": "on", "chips": 12, "date": "2026-12-11"},
-        {"conc": 16, "out": 192.6, "intv": 495.0, "inp": 29540, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-11"},
-        {"conc": 8, "out": 117.8, "intv": 598.8, "inp": 17052, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-11"},
-        {"conc": 4, "out": 70.0, "intv": 671.1, "inp": 10220, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-11"},
-        {"conc": 2, "out": 54.0, "intv": 694.4, "inp": 7987, "fw": "vllm", "prec": "fp4", "disagg": false, "spec": "dspark", "draft": "native", "off": "off", "chips": 4, "date": "2026-12-11"},
-      ],
+    "mi355x": {
+      "peaks": [{"id": "450606", "out": 208.6566, "intv": 33.557, "p95": 263.58274, "fw": "sglang", "prec": "fp4", "parallel": "TP8/DCP8", "chips": 8, "conc": 96, "spec": "dflash", "draft": "RadixArk/Kimi-K3.1-Dflash2-Preview-v2", "off": "dram", "date": "2026-12-24", "run": "51291126059/attempts/1"}, {"id": "448910", "out": 317.1101, "intv": 63.98, "p95": 16.51878, "fw": "vllm", "prec": "fp4", "parallel": "2xTEP8/DCP8+3xTP8/DCP8", "chips": 40, "conc": 264, "spec": "dspark", "draft": "Inferact/Kimi-K3.1-Pro-DSpark", "off": "dram", "date": "2026-12-04", "run": "47059382670/attempts/2"}],
+      "matches": []
+    },
+    "tpuv7": {
+      "peaks": [null, {"id": "448959", "out": 202.6347, "intv": 136.054, "p95": 17.54829, "fw": "vllm", "prec": "fp4", "parallel": "1xEP8PP8+3xDEP32/DCP16", "chips": 80, "conc": 260, "spec": "mtp", "draft": null, "off": "dram", "date": "2026-12-04", "run": null}],
+      "matches": []
+    },
+    "vr200": {
+      "peaks": [{"id": "449642", "out": 2455.753, "intv": 154.083, "p95": 13.81273, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "3xTP1PP8+1xDEP16/DCP4", "chips": 40, "conc": 1100, "spec": "dflash", "draft": "/raid/common-models/Kimi-K3.1-Dflash2-Preview-v2", "off": "dram", "date": "2026-12-11", "run": null}, {"id": "449158", "out": 2535.6204, "intv": 137.931, "p95": 12.70085, "fw": "dynamo-vllm", "prec": "fp4", "parallel": "2xDEP16+1xDEP32/DCP4", "chips": 64, "conc": 2176, "spec": "dspark", "draft": "/raid/common-models/kimi-k3.1-pro-dspark", "off": "dram", "date": "2026-12-07", "run": null}],
+      "matches": []
     }
   },
-  qwen35_agentx: {
-    gb300: {
-      sglangPeak: {"conc": 890, "out": 4286.2, "intv": 117.8, "inp": 298691, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 20, "date": "2026-11-26"},
-      vllmPeak: null,
-      sglangFront: [
-        {"conc": 890, "out": 4286.2, "intv": 117.8, "inp": 298691, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 20, "date": "2026-11-26"},
-        {"conc": 360, "out": 1995.5, "intv": 339.0, "inp": 409602, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 12, "date": "2026-11-26"},
-        {"conc": 280, "out": 1727.8, "intv": 367.6, "inp": 368962, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 12, "date": "2026-11-26"},
-        {"conc": 190, "out": 1192.4, "intv": 505.1, "inp": 263317, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 12, "date": "2026-11-26"},
-        {"conc": 140, "out": 937.7, "intv": 609.8, "inp": 194678, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 12, "date": "2026-11-26"},
-        {"conc": 100, "out": 692.7, "intv": 729.9, "inp": 136067, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 12, "date": "2026-11-26"},
-        {"conc": 70, "out": 519.2, "intv": 833.3, "inp": 95464, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 12, "date": "2026-11-26"},
-        {"conc": 1, "out": 30.7, "intv": 1470.6, "inp": 6866, "fw": "dynamo-sglang", "prec": "fp4", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 12, "date": "2026-11-26"},
-      ],
-      vllmFront: [
-      ],
+  "qwen35_agentx": {
+    "gb300": {
+      "peaks": [{"id": "448645", "out": 4286.1603, "intv": 117.786, "p95": 10.22515, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "6xTP1PP2+2xDEP4", "chips": 20, "conc": 890, "spec": "mtp", "draft": "native", "off": "dram", "date": "2026-11-26", "run": "45762756396/attempts/2"}, null],
+      "matches": []
     },
-    gb200: {
-      sglangPeak: {"conc": 48, "out": 906.7, "intv": 72.8, "inp": 90280, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-28"},
-      vllmPeak: null,
-      sglangFront: [
-        {"conc": 48, "out": 906.7, "intv": 72.8, "inp": 90280, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-28"},
-        {"conc": 40, "out": 819.9, "intv": 101.1, "inp": 85641, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-28"},
-        {"conc": 32, "out": 676.6, "intv": 124.4, "inp": 75801, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-28"},
-        {"conc": 22, "out": 527.3, "intv": 174.2, "inp": 63526, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-28"},
-        {"conc": 24, "out": 300.9, "intv": 251.9, "inp": 35430, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-28"},
-        {"conc": 20, "out": 252.6, "intv": 274.7, "inp": 30136, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-28"},
-        {"conc": 12, "out": 179.2, "intv": 390.6, "inp": 20349, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-28"},
-        {"conc": 8, "out": 122.8, "intv": 403.2, "inp": 11929, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-28"},
-        {"conc": 4, "out": 78.9, "intv": 502.5, "inp": 7527, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-28"},
-        {"conc": 2, "out": 62.0, "intv": 534.8, "inp": 5685, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-28"},
-      ],
-      vllmFront: [
-      ],
+    "gb200": {
+      "peaks": [{"id": "448672", "out": 906.6725, "intv": 72.833, "p95": 2.70552, "fw": "dynamo-sglang", "prec": "fp4", "parallel": "TEP2", "chips": 2, "conc": 48, "spec": "mtp", "draft": "native", "off": "dram", "date": "2026-11-28", "run": "42278003106/attempts/3"}, null],
+      "matches": []
     },
-    b300: {
-      sglangPeak: {"conc": 64, "out": 1319.9, "intv": 66.4, "inp": 121445, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-12"},
-      vllmPeak: null,
-      sglangFront: [
-        {"conc": 64, "out": 1319.9, "intv": 66.4, "inp": 121445, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-12"},
-        {"conc": 56, "out": 1194.9, "intv": 95.1, "inp": 113637, "fw": "dynamo-sglang", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 4, "date": "2026-11-08"},
-        {"conc": 48, "out": 1017.2, "intv": 117.2, "inp": 99501, "fw": "dynamo-sglang", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 4, "date": "2026-11-08"},
-        {"conc": 44, "out": 947.8, "intv": 130.2, "inp": 92990, "fw": "dynamo-sglang", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 4, "date": "2026-11-08"},
-        {"conc": 40, "out": 862.8, "intv": 144.5, "inp": 89808, "fw": "dynamo-sglang", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 4, "date": "2026-11-08"},
-        {"conc": 32, "out": 680.3, "intv": 179.5, "inp": 75980, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 2, "date": "2026-11-12"},
-        {"conc": 24, "out": 555.5, "intv": 214.1, "inp": 66358, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 2, "date": "2026-11-12"},
-        {"conc": 20, "out": 463.4, "intv": 248.8, "inp": 55106, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 2, "date": "2026-11-12"},
-        {"conc": 16, "out": 395.2, "intv": 307.7, "inp": 44931, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 2, "date": "2026-11-12"},
-        {"conc": 40, "out": 330.2, "intv": 332.2, "inp": 36797, "fw": "dynamo-sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-10-14"},
-        {"conc": 22, "out": 267.2, "intv": 352.1, "inp": 32294, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-12"},
-        {"conc": 16, "out": 212.0, "intv": 483.1, "inp": 24675, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-12"},
-        {"conc": 14, "out": 191.0, "intv": 549.5, "inp": 21436, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-12"},
-        {"conc": 6, "out": 92.0, "intv": 653.6, "inp": 9243, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-12"},
-      ],
-      vllmFront: [
-      ],
+    "b300": {
+      "peaks": [{"id": "448082", "out": 1319.8866, "intv": 66.401, "p95": 1.92917, "fw": "sglang", "prec": "fp4", "parallel": "TEP2", "chips": 2, "conc": 64, "spec": "mtp", "draft": "native", "off": "dram", "date": "2026-11-12", "run": "42970945523/attempts/1"}, null],
+      "matches": []
     },
-    b200: {
-      sglangPeak: {"conc": 64, "out": 751.8, "intv": 137.7, "inp": 68614, "fw": "dynamo-sglang", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-21"},
-      vllmPeak: null,
-      sglangFront: [
-        {"conc": 64, "out": 751.8, "intv": 137.7, "inp": 68614, "fw": "dynamo-sglang", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-21"},
-        {"conc": 28, "out": 606.9, "intv": 141.0, "inp": 69284, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-08"},
-        {"conc": 48, "out": 586.5, "intv": 199.6, "inp": 57182, "fw": "dynamo-sglang", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-21"},
-        {"conc": 16, "out": 397.0, "intv": 216.0, "inp": 45454, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-08"},
-        {"conc": 32, "out": 364.5, "intv": 245.7, "inp": 40344, "fw": "dynamo-sglang", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-21"},
-        {"conc": 24, "out": 291.1, "intv": 277.8, "inp": 34712, "fw": "dynamo-sglang", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-21"},
-        {"conc": 20, "out": 247.6, "intv": 303.0, "inp": 29478, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-08"},
-        {"conc": 16, "out": 212.4, "intv": 326.8, "inp": 24675, "fw": "dynamo-sglang", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-21"},
-        {"conc": 12, "out": 169.7, "intv": 367.6, "inp": 19084, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-08"},
-        {"conc": 8, "out": 112.2, "intv": 400, "inp": 11195, "fw": "dynamo-sglang", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-10-21"},
-        {"conc": 8, "out": 109.0, "intv": 420.2, "inp": 10811, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-08"},
-      ],
-      vllmFront: [
-      ],
+    "b200": {
+      "peaks": [{"id": "445840", "out": 751.7865, "intv": 137.741, "p95": 9.48406, "fw": "dynamo-sglang", "prec": "fp8", "parallel": "1xTP4+1xTP4", "chips": 8, "conc": 64, "spec": "mtp", "draft": "native", "off": "dram", "date": "2026-10-21", "run": "39009568068/attempts/1"}, null],
+      "matches": []
     },
-    h200: {
-      sglangPeak: {"conc": 64, "out": 281.3, "intv": 49.3, "inp": 26038, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-11-26"},
-      vllmPeak: null,
-      sglangFront: [
-        {"conc": 64, "out": 281.3, "intv": 49.3, "inp": 26038, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-11-26"},
-        {"conc": 56, "out": 272.3, "intv": 74.0, "inp": 25595, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-11-26"},
-        {"conc": 40, "out": 213.1, "intv": 130.0, "inp": 22207, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-11-26"},
-        {"conc": 32, "out": 171.7, "intv": 136.2, "inp": 19198, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-11-26"},
-        {"conc": 24, "out": 141.6, "intv": 212.3, "inp": 16991, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-11-26"},
-        {"conc": 20, "out": 122.6, "intv": 290.7, "inp": 14411, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-11-26"},
-        {"conc": 16, "out": 100.8, "intv": 378.8, "inp": 11581, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-11-26"},
-        {"conc": 12, "out": 81.2, "intv": 403.2, "inp": 9148, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-11-26"},
-        {"conc": 8, "out": 55.7, "intv": 444.4, "inp": 5510, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-11-26"},
-        {"conc": 1, "out": 26.1, "intv": 490.2, "inp": 2506, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-11-26"},
-      ],
-      vllmFront: [
-      ],
+    "h200": {
+      "peaks": [{"id": "448636", "out": 281.3254, "intv": 49.31, "p95": 6.63891, "fw": "sglang", "prec": "fp8", "parallel": "TP8", "chips": 8, "conc": 64, "spec": "mtp", "draft": "native", "off": "dram", "date": "2026-11-26", "run": "45715126870/attempts/1"}, null],
+      "matches": []
     },
-    h100: {
-      sglangPeak: {"conc": 12, "out": 58.1, "intv": 112.4, "inp": 5995, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-16"},
-      vllmPeak: null,
-      sglangFront: [
-        {"conc": 12, "out": 58.1, "intv": 112.4, "inp": 5995, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-16"},
-        {"conc": 8, "out": 41.1, "intv": 138.3, "inp": 4312, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-16"},
-        {"conc": 4, "out": 28.6, "intv": 216.9, "inp": 2573, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 8, "date": "2026-09-16"},
-        {"conc": 1, "out": 19.2, "intv": 266.7, "inp": 1786, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 8, "date": "2026-09-16"},
-      ],
-      vllmFront: [
-      ],
+    "h100": {
+      "peaks": [{"id": "442309", "out": 58.1313, "intv": 112.36, "p95": 17.78983, "fw": "sglang", "prec": "fp8", "parallel": "TEP8", "chips": 8, "conc": 12, "spec": "mtp", "draft": "native", "off": "dram", "date": "2026-09-16", "run": "35032265950/attempts/1"}, null],
+      "matches": []
     },
-    mi355x: {
-      sglangPeak: {"conc": 40, "out": 751.6, "intv": 89.0, "inp": 79962, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-20"},
-      vllmPeak: null,
-      sglangFront: [
-        {"conc": 40, "out": 751.6, "intv": 89.0, "inp": 79962, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-20"},
-        {"conc": 36, "out": 692.1, "intv": 101.9, "inp": 76124, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-20"},
-        {"conc": 28, "out": 579.7, "intv": 119.0, "inp": 68860, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-20"},
-        {"conc": 24, "out": 522.4, "intv": 135.3, "inp": 62256, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-20"},
-        {"conc": 20, "out": 456.2, "intv": 159.5, "inp": 54583, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-20"},
-        {"conc": 16, "out": 380.8, "intv": 183.8, "inp": 43483, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 2, "date": "2026-11-20"},
-        {"conc": 12, "out": 308.2, "intv": 198.8, "inp": 33920, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 2, "date": "2026-11-20"},
-        {"conc": 18, "out": 221.3, "intv": 201.2, "inp": 26085, "fw": "sglang", "prec": "fp8", "disagg": false, "spec": "mtp", "draft": "native", "off": "on", "chips": 4, "date": "2026-11-20"},
-        {"conc": 16, "out": 206.6, "intv": 278.6, "inp": 23852, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-20"},
-        {"conc": 12, "out": 165.6, "intv": 318.5, "inp": 18500, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-20"},
-        {"conc": 4, "out": 146.4, "intv": 346.0, "inp": 13900, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 2, "date": "2026-11-20"},
-        {"conc": 1, "out": 100.2, "intv": 416.7, "inp": 9258, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 2, "date": "2026-11-20"},
-        {"conc": 4, "out": 75.4, "intv": 452.5, "inp": 7125, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-20"},
-        {"conc": 1, "out": 52.7, "intv": 505.1, "inp": 5100, "fw": "sglang", "prec": "fp4", "disagg": false, "spec": "mtp", "draft": "native", "off": "off", "chips": 4, "date": "2026-11-20"},
-      ],
-      vllmFront: [
-      ],
+    "mi355x": {
+      "peaks": [{"id": "448315", "out": 751.5661, "intv": 88.968, "p95": 3.22453, "fw": "sglang", "prec": "fp4", "parallel": "TP2", "chips": 2, "conc": 40, "spec": "mtp", "draft": "native", "off": "dram", "date": "2026-11-20", "run": "43935676391/attempts/4"}, null],
+      "matches": []
     },
-    tpuv7: {
-      sglangPeak: null,
-      vllmPeak: {"conc": 600, "out": 1931.7, "intv": 110.0, "inp": 151112, "fw": "llmd-vllm", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 28, "date": "2026-10-28"},
-      sglangFront: [
-      ],
-      vllmFront: [
-        {"conc": 600, "out": 1931.7, "intv": 110.0, "inp": 151112, "fw": "llmd-vllm", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 28, "date": "2026-10-28"},
-        {"conc": 368, "out": 827.2, "intv": 241.0, "inp": 142186, "fw": "llmd-vllm", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 32, "date": "2026-10-28"},
-        {"conc": 224, "out": 642.4, "intv": 359.7, "inp": 134941, "fw": "llmd-vllm", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-28"},
-        {"conc": 208, "out": 470.3, "intv": 666.7, "inp": 123783, "fw": "llmd-vllm", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 28, "date": "2026-10-28"},
-        {"conc": 88, "out": 229.1, "intv": 1123.6, "inp": 108457, "fw": "llmd-vllm", "prec": "fp8", "disagg": true, "spec": "mtp", "draft": "native", "off": "on", "chips": 24, "date": "2026-10-28"},
-      ],
+    "tpuv7": {
+      "peaks": [null, {"id": "447349", "out": 1931.6511, "intv": 110.011, "p95": 8.5166, "fw": "llmd-vllm", "prec": "fp8", "parallel": "4xTP1PP8+3xDEP8", "chips": 28, "conc": 600, "spec": "mtp", "draft": null, "off": "dram", "date": "2026-10-28", "run": null}],
+      "matches": []
     }
   }
 };

@@ -1,152 +1,49 @@
 ---
-title: "SGLang 与 vLLM 的区别：代码架构、RL 生态、InferenceX 实测与选型指南"
-description: "基于 2026 年底最新上游源码与 SemiAnalysis InferenceX 实时评测 API 的客观技术对比。\n1. SGLang 坚持显式轻量化设计——无状态 ForwardBatch 参数包、521 行 Breakable CUDA Graph、RadixAttention 前缀树与 8,095 行 mini-sglang 参考实现，在自定义算子改造、调度实验以及与 Miles 的大规模 MoE RL 协同上明显更顺手。\n2. vLLM V1 同样具备扎实的真实优势：统一 token 预算的 EngineCore、零文件跑通 Hugging Face 新模型的通用后端、仓外多硬件插件机制、TRL/OpenRLHF 默认集成，以及成熟的 K8s 企业级生态。\n3. InferenceX 实测呈现真实互有胜负的格局：SGLang 领跑 Blackwell 机柜级 PD 分离推理，而 vLLM 在部分单机 Hopper、MI355X 与 TPUv7 配置上领先或持平。"
+title: "SGLang 和 vLLM 有什么区别？"
+description: "我平时做 SGLang 开发，经常被问到这个问题。我喜欢 SGLang，主要是因为调度策略改起来顺手，做 RL 时跟 Miles 配合得好。至于谁更快，得看跑什么模型、用什么卡。"
 publishedDate: "2026-12-27"
 order: 14
 concepts: []
 tryOnSglang: "https://github.com/sgl-project/sglang"
 references:
-  - label: "SemiAnalysis InferenceX 实时基准评测"
+  - label: "SGLang · Unified Radix Cache"
+    url: "https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/"
+  - label: "Miles · Rollout Routing Replay"
+    url: "https://github.com/radixark/miles/blob/main/docs/advanced/miles-router.md"
+  - label: "Miles · P2P 权重传输"
+    url: "https://github.com/radixark/miles/blob/main/docs/advanced/p2p-weight-transfer.md"
+  - label: "SemiAnalysis · InferenceX"
     url: "https://inferencex.semianalysis.com/"
-  - label: "SGLang GitHub 仓库"
-    url: "https://github.com/sgl-project/sglang"
-  - label: "Mini-SGLang：8,000 行级精简参考运行时"
-    url: "https://github.com/sgl-project/mini-sglang"
-  - label: "Miles：与 SGLang 深度协同的高性能 RL 框架"
-    url: "https://github.com/radixark/miles"
-  - label: "LMSYS Blog：SGLang 中的高阶 CUDA Graph 技术"
-    url: "https://www.lmsys.org/blog/2026-08-17-advanced-cuda-graph/"
 ---
 
-import ArchPipelineViz from "../../../viz/sglang-vs-vllm/ArchPipelineViz";
-import CodeTouchpointViz from "../../../viz/sglang-vs-vllm/CodeTouchpointViz";
 import PrefixCacheViz from "../../../viz/sglang-vs-vllm/PrefixCacheViz";
 import RlLoopViz from "../../../viz/sglang-vs-vllm/RlLoopViz";
 import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
 
-## 背景
+## 调度策略
 
-做大模型推理或 Post-training 基建时，几乎每周都会被人问到同一个问题：**SGLang 和 vLLM 到底有什么区别？**
+两个请求在排队，我想让命中前缀更长的那个先跑。SGLang 有现成的 `--schedule-policy lpm`。要把排队时间也算进去，我会从 [`schedule_policy.py`](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L815-L827) 里的排序逻辑改起。
 
-长期在 SGLang 代码里干活的工程师，日常口头回答通常集中在这三点：SGLang 代码更轻量化、二次开发更好改；Post-training 阶段和 [Miles](https://github.com/radixark/miles)、[slime](https://github.com/THUDM/slime) 等 RL 框架做了大量深度 co-design；推理吞吐往往比 vLLM 更高。这三点确实对应着真实的底层设计差异，但如果只讲这半边，很容易变成片面的自说自话。过去两年里，[vLLM](https://github.com/vllm-project/vllm) 完成了 V1 架构重构，搭起了覆盖各类国产与海外芯片的仓外插件体系，也成了 [Hugging Face TRL](https://github.com/huggingface/trl)、[llm-d](https://github.com/llm-d/llm-d) 等主流项目的默认底座。
-
-为了不靠过时印象拍脑袋，本文直接核查截至 2026 年 12 月底的一手证据：两边主分支源码树（`sgl-project/sglang` 与 `vllm-project/vllm`）、RL 权重热更新与 MoE 路由回放实现、[SemiAnalysis InferenceX](https://inferencex.semianalysis.com/) 官方实时 API 在主力模型与八类硬件上的完整数据，以及 vLLM 相比 SGLang 真正占优的工程场景。
-
-## 代码架构与二次开发体验
-
-### 代码体量与进程调度模型
-
-先看两边上游主仓的真实体量（统计时间 `2026-12-27`）：`vllm/` 目录下共有 **4,216 个 Python 文件**（约 65.3 MB 源码，其中 `models/` 1,480 个、`model_executor/` 918 个、`v1/` 533 个）；SGLang 核心运行时 `python/sglang/srt/` 下共有 **2,940 个 Python 文件**（约 51.5 MB，其中 `layers/` 564 个、`models/` 382 个、`mem_cache/` 262 个、`managers/` 91 个）。更重要的是，SGLang 官方同步维护了教学与原型仓库 [`mini-sglang`](https://github.com/sgl-project/mini-sglang)：仅用 **90 个 Python 文件、8,095 行代码**就完整复刻了 SGLang 的真实运行时骨架（`TokenizerManager` ZMQ 通信、重叠 `Scheduler`、`RadixCache` 与 `ModelRunner`），改调度或缓存策略前可以先在八千行代码里跑通验证。
-
-到了今天，两个引擎都已经用 ZeroMQ 把前端分词/HTTP 与后端 GPU 调度进程解耦，也都实现了 CPU 调度与 GPU 执行的异步重叠。但往下一层看，两者对批状态（Batch State）和调度阶段的抽象截然不同：
-
-| 架构维度 | SGLang (`python/sglang/srt`) | vLLM V1 (`vllm/v1`) |
-| --- | --- | --- |
-| **前端与解码输出** | `TokenizerManager` 负责 HTTP 与分词（支持 TITO 纯 token ID 会话），经 ZMQ 发往调度器 | 可水平扩展的 `AsyncLLM` + `Processor`，流式 `OutputProcessor` 把 detokenize 移出核心进程 |
-| **调度阶段抽象** | `Scheduler`（`event_loop_overlap`）显式区分 prefill/extend 与 decode 队列，支持 LPM 前缀重排 | `v1/core/sched/scheduler.py` 取消 prefill/decode 阶段边界，用单一 `token_budget` 统一分配 |
-| **Worker 状态传递** | 每步构造无状态的显式 `ForwardBatch` 数据包，作为参数直接传入 `model.forward` | `SchedulerOutput` 只发增量状态 diff，在 Worker 侧原地修改常驻的 `InputBatch` 张量 |
-| **默认图执行路径** | Breakable CUDA Graph（`@eager_on_graph`，521 行）+ Prefill Full CUDA Graph | 默认走 `@support_torch_compile` 追踪 FX 图并在注册算子处切分 piecewise 图（约 1,771 行） |
-| **前缀缓存结构** | 任意 token 跨度切分的 `UnifiedRadixCache` 基数树（含可选 Rust `TreeCore`） | 固定 16-token 块链式 `SHA-256` / `xxhash` 扁平哈希表（Automatic Prefix Caching） |
-| **多硬件扩展方式** | 以主仓 `srt/hardware_backend/` 树内集成为主 | 基于 Python `entry_points` 的仓外动态插件（`vllm.platform_plugins` 等） |
-
-<ArchPipelineViz client:visible />
-
-SGLang 在 `managers/scheduler.py` 的 `event_loop_overlap` 循环里，让 CPU 在准备第 $N+1$ 批元数据的同时，由 `TpModelWorker` 在独立的 `forward_stream` 上执行第 $N$ 批推理，每一步都打包一个独立的 `ForwardBatch` 显式传进模型。因为 `ForwardBatch` 不依赖跨步的隐式状态增量，顺着 `scheduler.py` 读进 `model_runner.py` 就能看清每一步张量的来龙去脉。
-
-vLLM V1（`vllm/v1/engine/core.py`）则优先优化高并发下的跨进程通信开销与特性正交组合。V1 把每个请求统一简化为 `num_computed_tokens` 与目标 token 数的差值，靠单一 `token_budget` 在同一次调度里同时处理 chunked prefill、常规 decode 与投机解码 token，并且只把新增或完成的请求 diff 发给 GPU Worker 上的常驻 `InputBatch`。配合可多实例扩展的 API Server 流式 detokenize，这套设计在大规模在线服务里非常规整；代价是当你要新增跨步元数据或调整队列重排逻辑时，必须同时对齐 `Scheduler` 与 `InputBatch` 两边的状态机。
-
-### 二次开发改动面：SGLang 为什么好改，vLLM 又省了什么事
-
-说“代码更好改”不能一概而论，取决于你改的是哪一层。下面按四类最常见的研发任务，逐层对比两边的真实改动面：
-
-<CodeTouchpointViz client:visible />
-
-**SGLang 明显更轻、更好改的两类任务：** 1. **接入非图兼容的自定义 CUDA / Triton / JIT 算子。** 推理优化经常要在模型层中间塞进依赖动态 host 状态的定制 kernel。在基于 `torch.compile` 的分段图方案里（vLLM V1 默认路线及 SGLang 早期的 `tc_piecewise`），非原生算子必须通过 `torch.library` 注册 schema 并手写 meta tensor 的 `fake_impl`，且跨切分边界的入参和返回值必须能被 FX 图表示。SGLang 自研的 **Breakable CUDA Graph（BCG）**（`#19102`、`#22218`）直接绕开了编译器：给不兼容函数加上 `@eager_on_graph`，capture 运行到该函数时直接闭合当前图段、以 eager 模式跑完算子并拷入固定地址的 boundary buffer，随后开启下一段图录制。同样实现分段图执行，BCG 核心仅需 **521 行代码（对比编译切图的 1,771 行）**，prefill 构图冷启动快 **3.8–5.2 倍**，prefill 端到端比 eager 快 **1.70 倍**。 2. **模型层内联深度定制。** 对比两边仓库的 `qwen3.py` 很有代表性：SGLang 的 `srt/models/qwen3.py`（**1,004 行**）把 JIT QK-norm-RoPE 融合、FP8/FP4 量化分支直接平铺写在模型文件里，没有多层元类或编译器黑盒，Day-0 做算子融合实验时指哪打哪。
-
-**vLLM V1 明显更省工程量的两类任务：** 1. **常规 Hugging Face 新模型零文件接入。** 借助 `AutoWeightsLoader`、`SupportsLoRA` 等声明式 mixin，vLLM 的 `qwen3.py` 只有 **508 行**。更关键的是，[`vllm/model_executor/models/transformers/`](https://docs.vllm.ai/en/latest/models/supported_models/) 提供了通用 `transformers` 后端封装：哪怕不为新模型写一行专属代码，传 `--model-impl transformers` 就能自动替换 PagedAttention 并注入 RMSNorm/QKV/MoE 算子融合，直接跑起 Day-0 服务。 2. **仓外独立维护异构芯片后端。** 通过 Python `entry_points`（`vllm.platform_plugins`），华为昇腾 [`vllm-ascend`](https://github.com/vllm-project/vllm-ascend)、Apple Silicon [`vllm-metal`](https://github.com/vllm-project/vllm-metal)、AWS Trainium 与 Google TPU 团队都能在独立仓库里替换平台类、Worker 和注意力后端，无需修改 `vllm` 上游主仓即可按自己的节奏发版。
-
-### 前缀缓存：RadixTree 树结构对比固定块哈希
-
-前缀缓存（Prefix Caching）同样体现了两边不同的数据结构取舍：
+SGLang 用基数树存公共前缀，vLLM 按整块查哈希。假设两个请求的前 22 个 token 相同，SGLang 每页存 1 个 token，就能复用 22 个。把 SGLang 的页和 vLLM 的块都设成 16 个 token，**两边都只能复用 16 个**。
 
 <PrefixCacheViz client:visible />
 
-SGLang 的 **Unified Radix Cache**（`srt/mem_cache/unified_radix_cache.py`，并在 `#32710` 中引入可选的 Rust `TreeCore` 实现）用显式基数树管理可变长度的 token 边： - **突破块大小的任意位置切分：** 当两个 Agent 请求共享 22 个系统提示词 token（页面块大小 16）时，SGLang 会在第 22 个 token 处原地分裂树边，完整复用全部 22 个 token。 - **拓扑感知的淘汰与 LPM 调度：** 每个树节点维护 `lock_ref` 引用计数与访问时间，显存不足时优先从 `lock_ref == 0` 的叶子分支往上回收，天然保住高扇出的公共祖先；同时 `--schedule-policy lpm`（最长前缀匹配）能利用树结构把同子树请求排进同一批以提高命中率。 - **混合架构统一协调：** 树节点上可同时挂载 `FULL`（全注意力）、`SWA`（滑动窗口）和 `MAMBA`（线性注意力状态快照）槽位，一次树遍历即可算出混合模型安全可复用的最长前缀。
+## 用 Miles 训练 MoE
 
-vLLM V1 的 **Automatic Prefix Caching（APC）**（`vllm/v1/core/kv_cache_utils.py`）则按固定块（默认 16 token）切分序列，将前一块哈希与当前 16 个 token 串起来计算链式 `SHA-256` 或 `xxhash`（`h_i = H(h_{i-1}, tokens_i)`），存入扁平哈希表： - **极简 $O(1)$ 查找与零拆边开销：** 命中与分配都是常数时间的字典查找与双端队列操作，代价是不满 16 token 的非对齐尾部无法跨分支复用。 - **天然适配无状态分布式 KV 路由：** 由于带集群种子的 `SHA-256` `ExternalBlockHash` 完全确定，外部网关（如 [`llm-d`](https://github.com/llm-d/llm-d)）无需在控制面维护有状态的全局前缀树副本，直接对请求做同样的分块哈希并比对各实例广播的 `KVEvents`，就能把请求精准路由到缓存最热的 Pod。
+采样时，一个 token 选中了 2 号和 7 号专家。训练时重算这个 token 的 logprob，路由分数差一点，就可能选成 2 号和 8 号。
 
-## Post-Training / RL 与周边生态
+两个引擎都能返回专家 ID。在 Miles 里打开[路由回放](https://github.com/radixark/miles/blob/main/docs/advanced/miles-router.md)，训练时就会按 SGLang 记录的 ID，再走一遍 2 号和 7 号专家。
 
-先澄清一个容易过时的认知：到了 2026 年底，**基础的训推共卡显存休眠与暂停生成 API 两边都已经补齐**。SGLang 提供 `pause_generation` / `continue_generation` 与基于 `torch_memory_saver` 标签的 `release_memory_occupation`；vLLM V1（`vllm/v1/engine/async_llm.py`）同样内置了 `pause_generation(mode="abort"|"wait"|"keep")`、基于 `CuMemAllocator` 虚拟地址保留的 `sleep(level=1|2)` 以及按 `weights` / `kv_cache` 选择性恢复的 `wake_up`。两边真正的差距在于：**面向超大规模 MoE 强化学习的底层协同深度** vs. **面向通用社区框架的开箱覆盖广度**。
+用 [P2P 同步权重](https://github.com/radixark/miles/blob/main/docs/advanced/p2p-weight-transfer.md)时，Miles 也直接复用 SGLang 的权重加载逻辑，给每张推理卡切好它需要的那一份。
 
 <RlLoopViz client:visible />
 
-### SGLang 与 Miles / slime 的深度协同
+## 谁跑得更快？
 
-SGLang 与 [`Miles`](https://github.com/radixark/miles)（源自 [`THUDM/slime`](https://github.com/THUDM/slime) 并持续协同演进）针对千亿至万亿参数 FP8/FP4 MoE 强化学习中最痛的三个工程瓶颈做了端到端联合设计：
+[InferenceX](https://inferencex.semianalysis.com/api/v1/benchmarks?model=DeepSeek-V4.1-Flash) 上，DeepSeek-V4.1-Flash 在 GB300 上的单卡峰值吞吐，SGLang 高了 25.4%。但 SGLang 用了 32 张卡，vLLM 用了 30 张，并发也不同。
 
-1. **四条原生权重热更新通路 + 零显存 `ModelReplica` 点对点 RDMA 同步。** 除常规磁盘加载、NCCL 分布式广播、`FlattenedTensorBucket` 张量桶与同机零拷贝 CUDA IPC（`update_weights_from_ipc`）外，Miles 提供了 `--update-weight-transfer-mode p2p`：每个训练进程在本地内存用 `meta` 设备构建零显存占用的 SGLang `ModelReplica`，直接调用 SGLang 自身的 `weight_loader` 和架构量化后处理逻辑（例如 Blackwell TensorRT-LLM MoE 专家重排、UE8M0 缩放因子以及 MTP 投机解码头权重），随后通过 Mooncake 或 NIXL RDMA 把分片点对点直写进 SGLang GPU 显存地址，省掉跨集群 NCCL 汇聚广播开销，万亿参数模型可在数秒内完成热更新。
-2. **Rollout Routing Replay（R3，MoE 路由回放）。** 在 FP8/FP4 低精度 MoE 训练中，推理 kernel 与 Megatron 训练 kernel 的细微数值误差很容易让门控边界附近的专家选择发生翻转（例如采样时走了 `{E2, E7}`，反向重算时变成 `{E2, E8}`），引发重要性采样比率剧烈震荡。开启 SGLang 的 `enable_return_routed_experts`（支持 zstd 压缩传输）后，推理侧会把每步精确的 `(seq_len - 1, num_layers, top_k)` 专家 ID 随响应返回（即使多轮 Agent 发生暂停回退也能精确对齐 `routed_experts_start_len`），训练前向直接回放同一组路由门控，大幅压低 MoE RL 训练崩溃风险。
-3. **Token-In-Token-Out（TITO）会话与 `batch_invariant_ops`。** 多轮工具调用若走普通字符串 OpenAI 接口，反复 detokenize 再 tokenize 极易产生边界分词漂移，悄悄污染轨迹的 log-prob。Miles 的 TITO 网关全程透传原始 token ID，配合 SGLang 的批次不变算子（`batch_invariant_ops`），能把推训数值偏差压到接近纯正的 True On-Policy 水平。
-
-### vLLM 的 RL 版图与企业生产生态
-
-反过来，站在更宽的社区与企业视角看，vLLM 在通用 RL 框架集成、异构硬件与云原生生态上拥有非常扎实的优势：
-
-- **主流通用 RL 框架的默认采样后端：** Hugging Face [`TRL`](https://github.com/huggingface/trl)（`GRPOTrainer` / `AsyncGRPOTrainer`）和 [`OpenRLHF`](https://github.com/OpenRLHF/OpenRLHF) 均将 vLLM 作为开箱默认的 Rollout 引擎；[`verl`](https://github.com/volcengine/verl) 的 3D-HybridEngine 则对 vLLM 与 SGLang 提供同等一等公民支持。跑常规中小规模稠密模型 GRPO/PPO 时，vLLM 现成脚本最多、上手阻力最小。
-- **非生成式任务与周边工具链最全：** 除 200+ 原生模型与 `transformers` 通用兜底外，vLLM 原生支持 Embedding 向量提取、ColBERT 词级检索、Cross-Encoder Reranker 重排、Whisper 语音转写、[`vllm-omni`](https://github.com/vllm-project/vllm-omni) 全模态生成，以及 [`llm-compressor`](https://github.com/vllm-project/llm-compressor)（`compressed-tensors`）量化生态。
-- **基金会治理与企业级 K8s 标准栈：** 托管于 PyTorch 基金会旗下（GitHub 99.7k Star、26.9k Fork），vLLM 背后有 [`production-stack`](https://github.com/vllm-project/production-stack)、[`aibrix`](https://github.com/vllm-project/aibrix)、[`semantic-router`](https://github.com/vllm-project/semantic-router) 以及 Red Hat OpenShift AI、Google Cloud GKE、KServe 等成熟的商业支持链路。尽管 CNCF [`llm-d`](https://github.com/llm-d/llm-d) v1.0 已同时支持 vLLM 与 SGLang，但其上游预构建镜像与最长周期的生产落地指南依然以 vLLM 为首要锚点。
-
-## 推理性能实测对比（SemiAnalysis InferenceX）
-
-为了避免只挑单张有利图表，我们直接拉取了 [SemiAnalysis InferenceX 官方 v1 API](https://inferencex.semianalysis.com/) 的全量实测记录（查询时间 `2026-12-27`，涵盖截至 `2026-12-25` 的公开校验结果）。InferenceX 明确区分固定长度的 **`single_turn`** 合成压测（如 `8K/1K`）与回放真实多轮工具调用、含高比例前缀复用的 **`agentic_traces`（AgentX）**。
-
-你可以在下方交互浏览器中自由切换六个主力负载与九种硬件平台，查看双方的吞吐–交互速度 Pareto 前沿与精确配置：
+同样用 30 张 GB300、并发 6,600 跑 AgentX，[SGLang](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51041441486/attempts/2) 的单卡输出吞吐比 [vLLM](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51224613589/attempts/1) **高 7.0%**，P95 首 token 延迟从 **15.21 秒降到 9.24 秒**。换成 4 张 H200、并发 16，vLLM 吞吐更高。
 
 <InferenceXBenchViz client:visible />
 
-### SGLang 占优的负载与硬件
-
-在**机柜级 NVIDIA Blackwell 预填充–解码分离（`PD-disagg`）部署**中——借助大跨度专家并行（Wide EP）、DeepEP/NVLink 高速分发、原生 MTP/`DSpark` 投机解码以及分层 KV 卸载——`dynamo-sglang` 展现出稳定且显著的领先优势：
-
-- **`DeepSeek-V4.1-Flash`（`agentic_traces`，FP4，原生 `DSpark`）：** 在 **GB300** 上，`dynamo-sglang` 单卡峰值输出吞吐达到 **19,874.7 tok/s/GPU**，高于 `dynamo-vllm` 的 **15,844.4**（**+25.4%**；若严格对齐 30 卡 `conc=6600` 档位，SGLang 仍以 **16,956.8 vs. 15,844.4** 领先 7.0%，同时单用户交互速度更高）。在 **GB200** 36 卡分离（**16,352.7 vs. 13,353.5**，**+22.5%**）、**B300** 同为 18 卡分离（**14,938.7 vs. 13,908.5**，**+7.4%**）以及 4 芯片 **`TPUv7`** 聚合 MTP（**3,176.3 vs. 2,472.0**，**+28.5%**）上，SGLang 同样全面领跑。
-- **`DeepSeek-V4-Pro`（`single_turn` 8K/1K，FP4，PD 分离）：** SGLang 在 Blackwell 全系四款硬件上均大幅领先：**GB300** 达 **9,143.6 vs. 5,623.8（1.63×）**、**GB200** 达 **5,363.5 vs. 4,173.6（1.29×）**、**B300** 达 **4,983.0 vs. 2,620.7（1.90×）**、**B200** 达 **4,325.5 vs. 1,523.4（2.84×）**；在 **MI355X** AgentX 上，`mori-sglang` 16 卡分离达到 **1,228.6**（8 卡聚合 SGLang 亦达 **637.3**，对比 vLLM 8 卡聚合 **206.1**）。
-- **`MiniMax-M3.1-Flash`（`agentic_traces`，FP4，原生 `DSpark`）：** 在芯片数与 PD 分离完全对齐的条件下，SGLang 在 **GB300**（**2,684.4 vs. 2,583.2**）、**GB200**（**2,017.1 vs. 1,701.2**，**+18.6%**）和 **B300**（**2,588.9 vs. 2,131.8**，**+21.4%**）上全部占优。
-
-### vLLM 占优或持平的场景
-
-同一份实时数据也清楚表明，绝不存在“SGLang 在所有配置下通吃”的情况。在单节点 Hopper 聚合推理及部分 AMD ROCm 负载上，vLLM V1 的 `torch.compile` 图融合与厂商算子调优拿下了多处领先：
-
-- **单机 Hopper（`H200` / `H100`）上的 `DeepSeek-V4.1-Flash` AgentX：** 在 4×H200（FP4，单机聚合，关闭 offload）下，vLLM 峰值达到 **599.6 tok/s/GPU**（`conc=64`），在同为 `conc=16` 档位下也以 **176.2 tok/s/GPU @ 234.2 tok/s/user** 优于 SGLang 的 **154.5 tok/s/GPU @ 139.5 tok/s/user**；在 8×H100 上 vLLM 以 **147.2 vs. 21.5** 领先；在 8×B200 聚合部署上双方基本打平（vLLM **2,926.9** vs. SGLang **2,820.1**）。
-- **部分 `MI355X` 与 `GB200` 切面：** 在完全同配置的 4×MI355X `MiniMax-M3.1-Flash` AgentX 聚合测试中，vLLM 以 **1,049.9 vs. 654.2 tok/s/GPU（1.61×）** 胜出；`DeepSeek-V4.1-Flash` 上 vLLM 的 8×MI355X 提交达到 **5,000.0 tok/s/GPU**（SGLang 2×MI355X 为 **2,918.5**）。此外，在 `DeepSeek-V4-Pro` 的 **GB200** AgentX 上，`dynamo-vllm` 以 **1,597.2 vs. 1,098.3（1.45×）** 反超；在 `GLM-5.4` **B300** FP8 AgentX 上，vLLM 亦高于当前 SGLang 记录（**197.4 / 96.5 vs. 63.2**）。
-
-### 横向对比必须注明的非对称边界
-
-客观解读公开榜单，必须把下面三类“非严格同条件（non-apples-to-apples）”边界摆在明面上：
-
-1. **投机解码 Drafter 不同（`Kimi-K3.1-Pro`）：** 在 `Kimi-K3.1-Pro` AgentX 中，SGLang 搭配的是扩散式并行草稿模型 **`DFlash`**（`Kimi-K3.1-Dflash2-Preview-v2`），而 vLLM 搭配的是 **`DSpark`**（`Kimi-K3.1-Pro-DSpark`）。最终 SGLang 在 **GB300**（**1,035.6 vs. 848.1**，+22.1%）与 **GB200**（**360.1 vs. 349.2**）领先，**VR200** 双方持平（**2,455.8 vs. 2,535.6**），vLLM 则在 72 卡 **B300** 与开启 offload 的 **B200** 上更高——这组数字反映的是**引擎 + 草稿模型 + 集群拓扑的联合表现**，不能简单归因于单一运行时底座。
-2. **分离式（Disagg）与聚合式（Agg）拓扑错位：** 例如 `MiniMax-M3.1-Flash` 的 **B200** 峰值里，vLLM 的 **1,648.2** 来自 16 卡 PD 分离部署，而 SGLang 的 **649.3** 是单机 4 卡聚合部署；如果只对比两边同为 4×B200 聚合的记录，SGLang 实为 **649.3 vs. vLLM 621.4**。同理在 `Kimi-K3.1-Pro` **MI355X** 上，vLLM 的 **317.1** 为 40 卡分离，而在同为 8×MI355X 聚合条件下 SGLang 以 **208.7 vs. 156.4** 领先。
-3. **异构硬件的单侧覆盖互补：** 以 `Qwen-3.5-397B-A17B` 为例，SGLang 跑满了全部 GPU 平台（GB300 AgentX 达 **4,286.2 tok/s/GPU**），而 **28 芯片 `TPUv7`** 分离部署记录则由 `llmd-vllm` 贡献（**1,931.7 tok/s/GPU**）；AWS Trainium3（`trn3`）上的 `GLM-5.2` 记录目前也仅由 vLLM 覆盖。
-
-## 总结：vLLM 的真实优势与选型指南
-
-把源码查证与实测数据合在一起，可以清楚回答文章开头的问题——**相比 SGLang，今天 vLLM 真正站得住脚的五大优势是**：
-
-1. **长尾模型零代码兜底与全任务覆盖：** 通用 `transformers` 后端、声明式模型 mixin、200+ 原生架构，外加 Embedding、Reranker、Whisper 语音与 `vllm-omni` 的原生支持，让企业接长尾模型与非生成式任务时改动最小。
-2. **成熟的仓外多芯片插件生态：** 基于 `entry_points` 的平台插件机制让昇腾、Trainium、TPU、Intel XPU/Gaudi、IBM Spyre、Apple Metal 等团队无需侵入上游主仓即可独立迭代。
-3. **通用社区 RL 框架开箱即用：** 作为 Hugging Face `TRL` 与 `OpenRLHF` 的默认采样后端（并在 `verl` 中并列一等支持），跑常规稠密模型 GRPO/PPO 现成轮子最多。
-4. **无状态块哈希路由与云原生企业治理：** 确定性 `SHA-256` 块哈希（`KVEvents`）天然契合外部无状态网关路由，叠加 PyTorch 基金会治理、Red Hat / Google Cloud 商业发行版与 `llm-d` / KServe 生产体系。
-5. **部分单机 Hopper 与 ROCm 场景的强悍吞吐：** 在单节点 4×H200、8×H100 及特定 MI355X 聚合负载上，vLLM V1 的编译图融合与硬件算子栈具备实测性能优势。
-
-实际工程落地时，可以直接按下面的决策表对号入座：
-
-| 核心场景与约束 | 推荐引擎 | 决定性技术依据 |
-| --- | --- | --- |
-| **机柜级 Blackwell 大规模 MoE 在线服务（`GB300`/`GB200`/`B300` PD 分离 + 大 EP）** | **SGLang** | 大跨度 EP、NVLink/DeepEP 分离调度、BCG 图捕获与 HiCache 在高并发吞吐与交互速度前沿上持续领先 |
-| **前沿超大规模 MoE Post-Training / 异步多轮 Agent RL** | **SGLang（+ Miles / slime）** | 零显存 `meta` `ModelReplica` P2P RDMA 秒级热更新、R3 专家路由回放与 TITO 零分词漂移 |
-| **深度二次开发（改定制 CUDA/Triton 算子、实验新调度/缓存算法）** | **SGLang** | 显式 `ForwardBatch`、521 行 `@eager_on_graph` 免除 FX `fake_impl` 负担，配 8,095 行 `mini-sglang` |
-| **非块对齐的多分支 Agent 树状前缀复用 / 混合线性注意力模型** | **SGLang** | 任意 token 粒度分裂的 RadixTree、叶子优先淘汰、LPM 调度与 `FULL+SWA+MAMBA` 统一树槽位 |
-| **长尾 Hugging Face 新模型快速上线，或 Embedding / Reranker / 语音服务** | **vLLM** | `--model-impl transformers` 零代码兜底，原生覆盖向量化、重排与语音转写接口 |
-| **国产/异构非 NVIDIA 算力（昇腾、Trainium、XPU、Spyre）或仓外插件维护** | **vLLM** | 成熟的 `vllm.platform_plugins` 动态入口机制与各芯片厂商官方独立插件仓 |
-| **基于 `TRL` / `OpenRLHF` 的常规中小规模 GRPO / PPO 训练** | **vLLM** | 上游默认集成、社区配方最丰富，V1 已完备支持 `sleep(level=1\|2)` 显存切换 |
-| **标准化企业 K8s 平台（`OpenShift AI`、`GKE`、`KServe`、`llm-d`）或单机 `H200` 聚合部署** | **vLLM**（或同配置实测二选一） | PyTorch 基金会治理、确定性 `SHA-256` `KVEvents` 无状态路由，以及单节点 Hopper FP4/FP8 实测优势 |
+自己改调度，或者用 Miles 做 MoE 训练，我会选 **SGLang**。给线上服务换引擎，我会先回放真实请求，看首 token 延迟达标时，每张卡每秒能处理多少请求。
