@@ -20,42 +20,90 @@ import PrefixCacheViz from "../../../viz/sglang-vs-vllm/PrefixCacheViz";
 import RlLoopViz from "../../../viz/sglang-vs-vllm/RlLoopViz";
 import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
 
-## Engine architecture and inference at scale
+## Inference at scale
 
-I like how easy it is to trace a scheduling decision in SGLang. The scheduler groups requests into a `ScheduleBatch`. [`TpModelWorker`](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L659-L726) builds a `ForwardBatch` for the model. I can see how much of each prompt is cached and where the new KV entries will go.
+A coding agent sends a long prompt, gets a tool call back, then waits a few seconds for a test to finish. When it comes back, nearly the whole prompt is identical. When the first token is slow, I start with two questions. Did it keep the old KV cache? And where does the returning request go in the queue?
 
-In vLLM V1, the scheduler in `EngineCore` divides a token budget between prefill and decode. The worker updates its batch from `SchedulerOutput`. That lets it reuse state across steps.
+### What the scheduler sees
 
-Suppose I want requests with longer cached prefixes to go first. In SGLang I can start with `--schedule-policy lpm`. To factor in waiting time, I’d change the [queue ordering](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L815-L827). The model code stays the same.
+In vLLM V1, `AsyncLLM` passes requests to `EngineCore`. Its scheduler keeps track of the prompt, generated tokens and any speculative tokens waiting for verification. Subtract the number already processed (`num_computed_tokens`) to get the work left to do. Each step has a token budget. A decoding request might need just one token, while a fresh prompt might need thousands. The scheduler can spend part of the budget on that prompt and carry the rest over to the next step. Workers get the changes in `SchedulerOutput` and reuse the request state they already hold.
 
-SGLang indexes prefixes in a radix tree. vLLM hashes complete blocks. Even a perfect prefix match can end partway through a page, so page size matters.
+In SGLang, I usually start with the [scheduler loop](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler.py#L2286-L2359). It picks requests from the waiting queue, checks which ones are still decoding and builds a `ScheduleBatch`. In the overlap loop, the CPU can process the previous batch’s results while the GPU runs the current one.
+
+[`TpModelWorker`](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L659-L726) turns that batch into a `ForwardBatch` for the model. For a prefill, I can check how much of each prompt we reused in `extend_prefix_lens` and where we’ll write the new KV entries in `out_cache_loc`. I compare those counts with the time between entering the queue and joining the batch to tell a cache miss from a long wait.
+
+### Where I’d change the policy
+
+Say two 8,192-token prompts arrive in order. A is new. B is the agent coming back with 7,168 tokens still cached. We have room for 2,048 prefill tokens this step. If A goes first, it can use up the budget and still have 6,144 tokens left. **B only needs 1,024 tokens to finish prefill.** Send B first and it can start generating this step.
+
+SGLang’s `--schedule-policy lpm` prioritizes longer prefix matches. vLLM’s `cache_aware_admission_window` also lets the scheduler look ahead for cache hits when KV usage is high. The interesting case for me is what happens when more agents keep coming back. A cold request like A could wait a long time.
+
+I’d try giving requests that have waited past a deadline priority over fresh cache hits. In SGLang I can start in the [queue ordering function](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L815-L827) and leave the KV allocator, attention kernels and model alone. I’d replay the same arrivals, count how many prompt tokens we actually computed and check P95 time to first token (TTFT) separately for cold requests and returning agents. That’s what I mean by **easy to modify**. I can change one decision and measure who paid for it.
+
+### How much of the prefix survives?
+
+SGLang’s RadixAttention follows token sequences down a radix tree. vLLM’s automatic prefix caching looks up complete KV blocks by hash. Each block’s hash incorporates the preceding prefix, so seeing the same text after two different prompts doesn’t make its KV interchangeable.
+
+In this full-attention example, two prompts share 22 of 36 tokens. With one token per page, SGLang can reuse all 22. With 16 tokens per block, vLLM can reuse the first 16. Set SGLang’s page size to 16 and **both engines have to recompute the same six shared tokens**.
 
 <PrefixCacheViz client:visible lang="en" />
 
-In the December 27, 2026 [InferenceX](https://inferencex.semianalysis.com/) snapshot, I found 13 matched pairs on 16–56 Blackwell GPUs with separate prefill and decode workers. **SGLang delivered more output tokens per GPU per second in 11 of 13 pairs. The median difference was +3.5%.**
+Now let the agent spend a minute running tests. A least-recently-used policy may evict its prefix before it returns. SGLang’s Unified Radix Cache can track which prefixes belong to active sessions. It prefers to evict unreferenced entries first and can still reclaim an active session’s cache under pressure.
 
-On DeepSeek-V4.1-Flash at 6,600 concurrent requests on 30 GB300s, [SGLang](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51041441486/attempts/2) delivered **7.0% more throughput** than [vLLM](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51224613589/attempts/1). P95 time to first token was **9.24 s vs. 15.21 s**.
+In [SGLang’s SWE-bench replay](https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/), Qwen3.5-397B-A17B ran with tensor parallelism of 8, HiCache and a batch size of 64. Switching from HiRadixCache with LRU to Unified Radix Cache with session tracking took the combined GPU and host hit rate from **about 58% to 67%**. TTFT fell **16.6%**. The experiment changed both the cache implementation and the eviction policy, so it measures their combined effect.
 
-<InferenceXBenchViz client:visible lang="en" />
+### Comparing multi-GPU runs on InferenceX
 
-## Large-scale MoE training with Miles
+As of **December 27, 2026**, the highest per-GPU output throughput on [SemiAnalysis InferenceX](https://inferencex.semianalysis.com/) for DeepSeek-V4.1-Flash on GB300 was 19,875 tokens/s for SGLang and 15,844 for vLLM. That looks like a 25.4% lead. SGLang used 32 GPUs at 9,000 concurrent requests. vLLM used 30 GPUs at 6,600.
 
-For large-scale MoE RL, I’d use **SGLang with Miles**. Miles can replay the expert choices from rollout during training and speed up weight transfers after each update.
+Fix both runs at **30 GB300s and 6,600 concurrent requests**, with 14 GPUs for prefill, 16 for decode and DSpark on both sides. [SGLang](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51041441486/attempts/2) delivered 16,957 tokens/s/GPU to [vLLM’s](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51224613589/attempts/1) 15,844. The gap is **7.0%**. P95 TTFT was **9.24 s versus 15.21 s**.
 
-A small difference in router scores can change the second expert from 7 to 8 when the trainer recomputes a token’s log probability. With [routing replay](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/miles-router.md), Miles uses the expert IDs SGLang recorded during rollout.
+I looked at six model and workload combinations on at least 16 GPUs. I matched GPU counts, parallel layouts, concurrency and even the draft model for speculative decoding, taking each engine’s highest throughput within each configuration. That left 13 pairs across three models, all using Dynamo, FP4 and separate prefill and decode workers on 16–56 Blackwell GPUs. Twelve replay multi-turn AgentX traces. The DeepSeek-V4-Pro pair uses a single turn with 8,192 input and 1,024 output tokens. Expand any row for both runs and their dates.
+
+<InferenceXBenchViz lang="en" />
+
+**SGLang had higher output throughput per GPU in 11 of 13 pairs.** The median relative gain across all 13 was **3.5%**. One of those leads was just 0.01%, effectively a tie. Only two pairs ran on the same day. Software versions can differ, so these results tell me which configuration to try first. They can’t tell me how much a scheduler or a kernel contributed.
+
+On DeepSeek-V4.1-Flash, SGLang led on all three metrics in all four pairs. On MiniMax-M3.1-Flash it led on throughput in six of eight, while **vLLM generated faster per user in all eight**. At 800 concurrent requests on 32 GB200s, SGLang delivered 18.6% more tokens per GPU but streamed 281 tokens/s to each user against vLLM’s 306.
+
+Suppose the service requires P95 TTFT under 20 seconds and at least 250 tokens/s per user. In that last pair, P95 TTFT was 16.88 s on SGLang and 42.22 s on vLLM. Both cleared the generation speed target. Only SGLang met the first-token target. When sizing a cluster, I’d start by replaying my traffic on SGLang and look for the highest throughput per GPU among configurations that meet both targets.
+
+## Large-scale MoE reinforcement learning
+
+In an RL job, the inference engine generates samples for training, then loads the updated weights for the next round. For a large mixture-of-experts model, I’d use **SGLang with Miles**. During training I need to know which experts each token used during generation. When the weights change, I need to know which experts live on each rollout GPU.
+
+### The weights haven’t changed. Why did the probability change?
+
+Before the first optimizer step, let the trainer recompute the log probability of a token from rollout. A small numerical difference can flip the order of two nearly tied experts. Suppose the router picked experts 2 and 7 during generation, then 2 and 8 during training. Expert 8 now contributes to the output and gets the gradient for this token. The probability ratio used in the RL loss can move away from one before we’ve updated a single weight.
 
 <RlLoopViz client:visible lang="en" />
 
-For weight updates, Miles uses SGLang’s weight loader to prepare the shards for each rollout worker. P2P sends only the shards that worker needs over RDMA.
+[Sections 3.1 and 4.3 of the Rollout Routing Replay study](https://arxiv.org/pdf/2510.11370#page=8) report the size of that discrepancy on Qwen3-30B-A3B. SGLang generated responses to 2,048 math problems and Megatron scored the same tokens. Replaying the expert choices cut the estimated token-level KL divergence between the two distributions from **0.0015 to 0.00075**. That halves the gap even though the two forward passes still differ.
 
-In [Miles’ H100 tests](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results), switching from NCCL broadcast to P2P cut the average weight update from **58.30 s to 8.48 s** on GLM-5 and **53.28 s to 7.23 s** on Kimi-K2. Both methods used SGLang for rollout.
+vLLM can return expert IDs too. What I like about [Miles’ integration](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/miles-router.md) is how it handles a long conversation. With `--use-rollout-routing-replay`, Miles saves the experts SGLang chose at each layer for each token. On the next turn it asks only for the missing rows. If the engine has to prefill old messages again, the trainer still gets the routes used when those messages were first generated.
 
-## Running locally
+### Which weights does each GPU need?
 
-For local experiments, **vLLM is often easier to get started with**. It has a head start on integrations. In [TRL](https://huggingface.co/docs/trl/en/vllm_integration), for instance, `use_vllm=True` lets me run GRPO training and generation on the same GPUs.
+In the GLM-5 run below, training used 16-way expert parallelism and rollout used 64-way expert parallelism. A training rank can’t simply copy its weights to the corresponding inference rank. The two sides split the experts differently.
 
-[vLLM](https://pypi.org/project/vllm/#history) first appeared on PyPI in June 2023, seven months before [SGLang](https://pypi.org/project/sglang/#history). On December 27, 2026, GitHub listed **5,768** public repositories tagged [`vllm`](https://github.com/topics/vllm) and **833** tagged [`sglang`](https://github.com/topics/sglang).
+Miles gathers the training shards and converts the weights to Hugging Face format. With NCCL broadcast, rollout ranks receive weights they’ll eventually discard. In P2P mode, Miles runs **SGLang’s own weight loader on the training side** to prepare the exact layout each destination expects. It then writes each shard to the target GPU over RDMA. The gather and conversion still happen. The savings come from sending fewer redundant copies and letting more ranks send in parallel.
 
-SGLang has been catching up. [LLaMA-Factory](https://github.com/hiyouga/LlamaFactory/blob/6f0ec85c4aca070985c00aaf9f4984f6d84bc759/README.md) added vLLM in March 2024 and SGLang in March 2025. If I’ve just fine-tuned a model there, I can now try it with `infer_backend: sglang`.
+[Miles measured the weight update](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) on H100 80 GB clusters with 1 GB transfer buckets. Times are averages over steps 3–12, starting after generation paused and excluding the time to drain requests. Node counts show training nodes plus rollout nodes.
 
-**For inference optimization and large-scale MoE RL, SGLang is still my first choice.**
+| Model | Nodes | NCCL | P2P |
+| --- | ---: | ---: | ---: |
+| GLM-4.7-9B-Flash | 1 + 1 | 2.51 s | 4.23 s |
+| GLM-5 | 16 + 16 | 58.30 s | 8.48 s |
+| Kimi-K2 | 32 + 32 | 53.28 s | 7.23 s |
+
+On the smallest setup, broadcast finished sooner. On GLM-5, P2P saved **nearly 50 seconds per update**. Kimi-K2 used a requantized checkpoint, and the P2P time includes GPU postprocessing. Both paths used SGLang for rollout. The comparison isolates the weight update in Miles. If each round of GLM-5 rollout has to wait for one such update, that adds up to about 83 minutes saved over 100 rounds.
+
+## Running a model locally
+
+If I’m reproducing someone’s experiment on one machine, **I’d often start with vLLM**. The first thing I check is which backend the project’s authors already wired into their example. In [TRL’s GRPO trainer](https://huggingface.co/docs/trl/en/vllm_integration), `use_vllm=True` with `vllm_mode="colocate"` runs generation inside the training process. The models share GPU memory and I don’t have to set up a separate rollout server.
+
+[vLLM](https://pypi.org/project/vllm/#history) first shipped on PyPI in June 2023, seven months before [SGLang](https://pypi.org/project/sglang/#history). On December 27, 2026, GitHub’s Topics pages listed about **5,800** public repositories tagged [`vllm`](https://github.com/topics/vllm) and about **830** tagged [`sglang`](https://github.com/topics/sglang). Projects choose their own tags. Those counts give a rough idea of how much example code you can find, but tell us little about active deployments.
+
+That gap matters less once your tools support both engines. [LLaMA-Factory](https://github.com/hiyouga/LlamaFactory/blob/6f0ec85c4aca070985c00aaf9f4984f6d84bc759/README.md) added vLLM in March 2024 and SGLang in March 2025. Today I can set `infer_backend: sglang` after fine-tuning and use [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) to evaluate the model through SGLang as well.
+
+I’d keep the working backend for a local reproduction. Once I need to change how a cluster schedules agent traffic or move a new set of MoE weights every round, **I’d choose SGLang**.
