@@ -8,6 +8,8 @@ tryOnSglang: "https://github.com/sgl-project/sglang"
 references:
   - label: "SGLang · Unified Radix Cache"
     url: "https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/"
+  - label: "LMSYS · Miles v0.1: Production-level Post-training"
+    url: "https://www.lmsys.org/blog/2026-08-18-miles-v0-1/"
   - label: "Miles · Rollout Routing Replay"
     url: "https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/miles-router.md"
   - label: "Miles · P2P weight transfer"
@@ -77,25 +79,37 @@ Suppose the service requires P95 TTFT under 20 seconds and at least 250 tokens/s
 
 ## Large-scale MoE reinforcement learning
 
-In an RL job, the inference engine generates samples for training, then loads the updated weights for the next round. For a large mixture-of-experts model, I’d use **SGLang with Miles**. During training I need to know which experts each token used during generation. When the weights change, I need to know which experts live on each rollout GPU.
+For large-scale MoE RL, I’d pick **SGLang with Miles**. I want to keep the training GPUs busy even when a few agents run long. With MoE, I also need to get two details right. Can the trainer recover the exact experts that processed each token? And when the weights change, can it send each rollout GPU just its share of the experts?
 
-### The weights haven’t changed. Why did the probability change?
+### Can the trainer start while an agent is still running tests?
 
-Before the first optimizer step, let the trainer recompute the log probability of a token from rollout. A small numerical difference can flip the order of two nearly tied experts. Suppose the router picked experts 2 and 7 during generation, then 2 and 8 during training. Expert 8 now contributes to the output and gets the gradient for this token. The probability ratio used in the RL loss can move away from one before we’ve updated a single weight.
+In the [Miles v0.1 run with GLM-5.2](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#example-training-glm-52-on-terminal-use-tasks-with-64-nvidia-gb300-gpus), 32 GB300s ran coding agents with SGLang and another 32 trained the model. If the whole batch has to finish together, one slow test suite can leave all 32 training GPUs waiting.
+
+Miles [schedules individual trajectories](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#fast-agentic-rollout-by-sglang). As soon as one finishes, another can take its slot. The trainer draws complete groups of samples from a buffer. Once it has enough groups, it can start an update while the slow agent is still running. When the agent returns, the SGLang router sends it back to the same engine and, with DP attention, the same data-parallel rank so it can reuse the KV cache. New sessions go to the least busy rank.
+
+Over 100 rollout steps, the run averaged **about 4.5 minutes per training step** with a **96% prefix cache hit rate**. There’s a cost to keeping both sides busy. The trainer can update the model while an agent is still generating, and rollout weights trailed the trainer by **1.7 steps on average**. I’d check that lag alongside step time before increasing rollout concurrency.
+
+### How much does it cost to remember which experts ran?
+
+Even with identical weights, a different batch shape or kernel can tip a close routing decision. In the diagram, rollout picked experts 2 and 7. When the trainer recomputes the token’s log probability, it picks 2 and 8. Expert 8 now gets a gradient for a token it never saw during rollout. Rollout Routing Replay (R3) records the original choices at each MoE layer and reuses them during training.
 
 <RlLoopViz client:visible lang="en" />
 
-[Sections 3.1 and 4.3 of the Rollout Routing Replay study](https://arxiv.org/pdf/2510.11370#page=8) report the size of that discrepancy on Qwen3-30B-A3B. SGLang generated responses to 2,048 math problems and Megatron scored the same tokens. Replaying the expert choices cut the estimated token-level KL divergence between the two distributions from **0.0015 to 0.00075**. That halves the gap even though the two forward passes still differ.
+[Table 2 of the R3 paper](https://arxiv.org/pdf/2510.11370#page=11) shows why this matters. The authors trained Qwen3-30B-A3B on R2E-Gym-Lite. Plain GRPO collapsed around step 90. With replay, training stayed stable and the SWE-bench Verified score rose from **31.80 to 38.60**. [verl also supports R3 with vLLM](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82). I wouldn’t switch engines just to get replay.
 
-vLLM can return expert IDs too. What I like about [Miles’ integration](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/miles-router.md) is how it handles a long conversation. With `--use-rollout-routing-replay`, Miles saves the experts SGLang chose at each layer for each token. On the next turn it asks only for the missing rows. If the engine has to prefill old messages again, the trainer still gets the routes used when those messages were first generated.
+What caught my eye was how SGLang and Miles handle a ten-turn conversation. The old implementation sent the first turn’s routing decisions ten times. Now [Miles tells SGLang how much history it already has](https://github.com/radixark/miles/pull/4035). [SGLang’s `sglang-miles` branch](https://github.com/sgl-project/sglang/pull/43947) offers zstd compression. Qwen3-30B-A3B has 128 experts, so the engine can store each ID in a single byte before compression. Keeping the original rows also means that if SGLang evicts the KV cache and [runs prefill again](https://github.com/radixark/miles/pull/3307), the new routing decisions don’t overwrite the ones made during generation.
 
-### Which weights does each GPU need?
+The SGLang benchmark covers a Terminal-Bench replay on eight H200s. Qwen3-30B-A3B generated **96 trajectories over 1,076 turns**. An earlier run of the same workload on the same hardware sent 35.2 GB of routing data. Compressing the full history brought that to 4.58 GB. Sending only new rows brought it to **0.68 GB**. The reconstructed expert choices matched a full fetch on all 96 trajectories.
 
-In the GLM-5 run below, training used 16-way expert parallelism and rollout used 64-way expert parallelism. A training rank can’t simply copy its weights to the corresponding inference rank. The two sides split the experts differently.
+That’s **98% less routing data**. The more useful number for me is the time to generate the samples. The optimized run took **369.1 seconds with replay and 369.6 seconds without it**. On this workload, recording the expert choices cost almost nothing in elapsed time.
 
-Miles gathers the training shards and converts the weights to Hugging Face format. With NCCL broadcast, rollout ranks receive weights they’ll eventually discard. In P2P mode, Miles runs **SGLang’s own weight loader on the training side** to prepare the exact layout each destination expects. It then writes each shard to the target GPU over RDMA. The gather and conversion still happen. The savings come from sending fewer redundant copies and letting more ranks send in parallel.
+### Why broadcast every expert to every GPU?
 
-[Miles measured the weight update](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) on H100 80 GB clusters with 1 GB transfer buckets. Times are averages over steps 3–12, starting after generation paused and excluding the time to drain requests. Node counts show training nodes plus rollout nodes.
+In a separate GLM-5 run, Miles split experts across 16 ranks for training and 64 for rollout. With an even split, each rollout rank needs just **1/64 of the routed expert weights**. With NCCL broadcast, it receives all of them and keeps its share.
+
+[Miles’ point-to-point transfer](https://www.lmsys.org/blog/2026-04-29-p2p-update/) uses **SGLang’s own weight loader on the training side**. Miles queries the rollout engines for their parallel layout and GPU buffer addresses. The loader prepares the right shard for each destination. Multiple training ranks then write their shards directly over RDMA. Miles still has to gather and convert weights, but it can discard the redundant copies before they cross the network.
+
+[The timings](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) cover one weight update on H100 80 GB clusters, averaged over steps 3–12 with 1 GB buckets. The clock starts after generation pauses, excluding the time to drain requests. Node counts show training plus rollout.
 
 | Model | Nodes | NCCL | P2P |
 | --- | ---: | ---: | ---: |
@@ -103,7 +117,9 @@ Miles gathers the training shards and converts the weights to Hugging Face forma
 | GLM-5 | 16 + 16 | 58.30 s | 8.48 s |
 | Kimi-K2 | 32 + 32 | 53.28 s | 7.23 s |
 
-On the smallest setup, broadcast finished sooner. On GLM-5, P2P saved **nearly 50 seconds per update**. Kimi-K2 used a requantized checkpoint, and the P2P time includes GPU postprocessing. Both paths used SGLang for rollout. The comparison isolates the weight update in Miles. If each round of GLM-5 rollout has to wait for one such update, that adds up to about 83 minutes saved over 100 rounds.
+Broadcast won on the smallest setup. On GLM-5, P2P cut **nearly 50 seconds** from each update. Kimi-K2 used a requantized checkpoint and the P2P time includes GPU postprocessing.
+
+Both columns used SGLang, so the 50 seconds measure the effect of changing the transfer method within Miles. I’d also pick this design for a practical reason. When I change the degree of expert parallelism for rollout, the trainer can reuse SGLang’s sharding logic. I don’t have to keep two implementations in sync.
 
 ## Running a model locally
 

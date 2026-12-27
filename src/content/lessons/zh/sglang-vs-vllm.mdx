@@ -8,6 +8,8 @@ tryOnSglang: "https://github.com/sgl-project/sglang"
 references:
   - label: "SGLang · Unified Radix Cache"
     url: "https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/"
+  - label: "LMSYS · Miles v0.1: Production-level Post-training"
+    url: "https://www.lmsys.org/blog/2026-08-18-miles-v0-1/"
   - label: "Miles · Rollout Routing Replay"
     url: "https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/miles-router.md"
   - label: "Miles · P2P 权重传输"
@@ -77,27 +79,41 @@ SGLang 的 RadixAttention 沿着基数树找最长公共前缀。vLLM 的自动�
 
 ## 大规模 MoE 后训练
 
-做大规模 MoE RL，我会用 **SGLang + Miles**。推理引擎先生成样本给训练端，训练端更新完权重，再发回去做下一轮采样。对 MoE 来说，训练时得知道采样时每个 token 选了哪些专家。等到换权重，又要知道每张推理卡上放了哪些专家。
+做大规模 MoE RL，我会选 **SGLang + Miles**。跑编程任务，先得想办法让训练卡少等那些迟迟跑不完的 agent。换成 MoE 模型，还得处理好专家路由和权重同步。训练时，能不能找回每个 token 当时走过的专家？更新权重时，能不能让每张推理卡只收自己用得上的那一份？
 
-### 权重还没更新，为什么同一个 token 的概率就变了？
+### 一个 agent 还在跑测试，32 张训练卡都得等吗？
 
-把刚采出来的回答送回训练端，在优化器走第一步之前，重算一遍每个 token 的 logprob。两边拿着同一份权重，按理说，训练端算出来的概率除以采样时的概率，应该接近 1。
+[Miles v0.1 用 GLM-5.2 跑过一组编程任务](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#example-training-glm-52-on-terminal-use-tasks-with-64-nvidia-gb300-gpus)。64 张 GB300，32 张用 SGLang 采样，另外 32 张做训练。假设这一批里其他 agent 都结束了，只剩一个还要跑十分钟测试。按整批同步的方式，32 张训练卡就得空等这十分钟。
 
-MoE 有个特别容易把误差放大的地方。假设一个 token 选两个专家，7 号和 8 号的路由分数几乎一样。两边的 kernel 或 batch 形状不同，浮点计算差一点，采样时选的 2、7，训练时就可能变成 2、8。这下 8 号专家参与了前向，还会收到这个 token 的梯度。权重没动，RL 损失里用到的概率比值就可能已经偏了。
+Miles [按单条轨迹调度采样](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#fast-agentic-rollout-by-sglang)。一个 agent 做完，空出来的位置马上能跑下一个。同一道题的回答凑齐一组，就放进缓冲区。训练端拿够一批就可以更新权重，慢的那个 agent 继续跑。
+
+等测试结果回来，SGLang 的路由器会把这个会话送回原来的引擎。如果开了 DP Attention，还会指定原来的 DP rank，尽量复用上一轮的 KV。新会话优先分给负载最低的 rank。
+
+这次连续跑了 100 个采样步，**每个训练步约 4.5 分钟，前缀缓存命中率 96%**。异步也有代价。等 agent 跑完测试，训练端可能已经更新了好几次权重。这次采样用的权重平均落后训练端 **1.7 步**。要不要继续加采样并发，我会把这个差距和每步耗时放在一起看。
+
+### 记下每个 token 走过的专家，要花多少时间？
+
+即使权重完全一样，batch 形状或 kernel 不同，也可能让分数很接近的两个专家交换名次。图里，采样时选了 2 号和 7 号专家，训练端重算这个 token 的概率时却选了 2 号和 8 号。结果，采样时没参与计算的 8 号专家收到了梯度。路由回放（R3）的做法是记下采样时每一层选中的专家，训练时沿用。
 
 <RlLoopViz client:visible />
 
-[路由回放（R3）论文的第 3.1 和 4.3 节](https://arxiv.org/pdf/2510.11370#page=8)给了一组对照实验。作者用 SGLang 跑 Qwen3-30B-A3B，回答 2,048 道数学题，再让 Megatron 给同一批 token 算概率。训练时回放采样选中的专家后，衡量两个概率分布差距的 KL 散度估计值从 **0.0015 降到 0.00075**。路由对齐后，差距缩小了一半。
+[R3 论文的表 2](https://arxiv.org/pdf/2510.11370#page=11)里，作者用 R2E-Gym-Lite 训练 Qwen3-30B-A3B。直接跑 GRPO，训练在第 90 步左右崩了。加上路由回放后，训练保持稳定，SWE-bench Verified 得分从 **31.80 提到 38.60**。[verl 配 vLLM 也能做 R3](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82)。如果只为了用上回放，我不会换引擎。
 
-vLLM 也能返回专家 ID。我看重的是 [Miles 和 SGLang 怎么处理多轮采样](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/miles-router.md)。打开 `--use-rollout-routing-replay`，Miles 把 SGLang 为每个 token、每一层选的专家 ID 存进样本。下一轮只取新增加的部分。哪怕引擎中途丢了 KV，重新 prefill 了一遍旧对话，训练时拿到的仍是当初生成那段回答时的路由。
+我更关心多轮对话里这些数据怎么传。以前一个 agent 连续调十轮工具，第一轮的专家编号也得跟着传十遍。现在，[Miles 会告诉 SGLang 自己已经存到了哪儿](https://github.com/radixark/miles/pull/4035)，后面只取新增的部分。Qwen3-30B-A3B 有 128 个专家，编号只要一个字节就够了。SGLang 在 `sglang-miles` 分支上提供了新的编码选项，先把每个编号从四字节缩到一个字节，再用 zstd 压缩。
 
-### 一张推理卡到底需要哪些权重？
+保留原始记录还有一个好处。哪怕旧的 KV 被挤掉了，SGLang [重新做 prefill 时选了别的专家](https://github.com/radixark/miles/pull/3307)，训练端拿到的依然是当初生成回答时选的那一组。
 
-以 GLM-5 为例，下面这组测试里，训练端的专家并行度（EP）是 16，采样端是 64。两边切法不同，训练卡没法把手里的权重原样发给同编号的推理卡。
+[SGLang 的这组实测](https://github.com/sgl-project/sglang/pull/43947)用 8 张 H200 跑 Qwen3-30B-A3B，回放了 Terminal-Bench 的 **96 条轨迹，共 1,076 轮对话**。同样的硬件和任务，早先每轮都传完整历史，一共传了 35.2 GB 路由数据。压缩后仍传完整历史，降到 4.58 GB。再改成只传新增部分，只剩 **0.68 GB**。把数据拼回去，96 条轨迹选中的专家都跟全量取回的一致。
 
-Miles 先把训练侧的分片聚合起来，转成 Hugging Face 格式。用 NCCL 广播，推理卡会收到很多自己用不上的权重。改用 P2P，Miles 在训练侧就调用 **SGLang 自己的权重加载代码**，按目标推理卡的布局切好，再通过 RDMA 直接写过去。聚合和格式转换还得做，省下的是重复传输的部分，同时也能让更多训练卡并行发送。
+路由数据少传了 **98%**。更关键的是，优化后开回放采样用了 **369.1 秒**，关掉回放用了 **369.6 秒**。在这批任务上，记下每个 token 走过的专家，几乎没增加采样耗时。
 
-[Miles 的实测](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results)用了 H100 80GB，传输桶大小为 1 GB。下面是第 3 到第 12 步的平均值，从暂停生成完成后开始计时，不含清空请求队列的时间。节点数按训练端和采样端分别列出。
+### 每张推理卡只用一部分专家，为什么要收下全部权重？
+
+另一组 GLM-5 实验里，训练端的专家并行度（EP）是 16，采样端是 64。假设路由专家均分，每张推理卡只需要 **1/64 的路由专家权重**。用 NCCL 广播，整份都得先收下来，再挑出自己要的那部分。
+
+[Miles 的点对点传输（P2P）](https://www.lmsys.org/blog/2026-04-29-p2p-update/)把切分提前到了发送端。Miles 先向推理引擎查询每张卡的并行配置和权重在显存里的地址，然后在训练侧调用 **SGLang 自己的权重加载代码**，按每张目标卡需要的格式切好。多张训练卡可以同时通过 RDMA 把各自负责的分片写过去。权重还是得聚合、转格式，省下的是在网络上反复传同一份专家权重的时间。
+
+[Miles 的实测](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results)用了 H100 80GB，传输桶大小为 1 GB。表里是单次更新权重的耗时，取第 3 到第 12 步的平均值。从暂停生成完成后开始计时，不含清空请求队列的时间。节点数按训练端和采样端分别列出。
 
 | 模型 | 节点数 | NCCL | P2P |
 | --- | ---: | ---: | ---: |
@@ -105,9 +121,9 @@ Miles 先把训练侧的分片聚合起来，转成 Hugging Face 格式。用 NC
 | GLM-5 | 16 + 16 | 58.30 秒 | 8.48 秒 |
 | Kimi-K2 | 32 + 32 | 53.28 秒 | 7.23 秒 |
 
-在训练和采样各用一台机器的这组测试里，广播还快一些。到了 GLM-5 这个规模，**每更新一次权重，采样端就能少等将近 50 秒**。Kimi-K2 用了重新量化的 checkpoint，P2P 的时间里也算上了 GPU 后处理。
+训练和采样各一台机器时，广播更快。在 GLM-5 上，P2P 每次更新能省下将近 **50 秒**。Kimi-K2 用了重新量化的 checkpoint，P2P 耗时包含 GPU 后处理。
 
-表里两种方案都用 SGLang 采样，测的是 Miles 的权重更新耗时。按 GLM-5 这组数据算，如果每轮都要等一次同步，跑 100 轮就能省约 83 分钟。
+表里两列都用 SGLang 采样，这 50 秒是 Miles 改了权重传输方式省下来的。我选这套设计还有个很实际的原因。下次调整推理端的专家并行度，哪些专家该发到哪张卡，仍然由 SGLang 的加载代码决定。我不用在训练框架里再维护一套切分逻辑。
 
 ## 本地跑模型
 
