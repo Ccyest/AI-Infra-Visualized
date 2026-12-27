@@ -1,80 +1,147 @@
 import { useEffect, useState } from "react";
+import type { CSSProperties } from "react";
 import type { Locale } from "../../lib/i18n";
 import { withBase } from "../../lib/paths";
 import { C, Stage, tone } from "./parts";
 import { ARCH } from "./strings";
 import "./styles.css";
 
-/* 模型全貌:展示 MiniMax-M4 Technical Report Figure 3 官方架构原图(含点击放大预览),
-   下方配有 5 个可点击展开/收起的模块说明框;展开或悬停某个模块时,原图对应区域联动高亮。 */
+/* 模型全貌:在 MiniMax-M4 Technical Report Figure 3 原图上直接预划分 6 个不同颜色的可点击热区,
+   点击任意区域即在避开该区域的位置弹出详细说明浮层(窄屏自动落于图下方),不再在图下方罗列折叠行。 */
 
-type ModuleId = keyof typeof ARCH.modules;
+type ZoneId = keyof typeof ARCH.zones;
 
-const MODULE_ORDER: ModuleId[] = ["input", "backbone", "msa2", "lookahead", "draft"];
+interface ZoneRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  zIndex?: number;
+  showBadge?: boolean;
+  badgeStyle?: CSSProperties;
+}
 
-const COLOR: Record<ModuleId, string> = {
+const COLOR: Record<ZoneId, string> = {
   input: C.vision,
   backbone: C.moe,
-  msa2: C.main,
-  lookahead: C.index,
+  lookahead: C.io,
+  main: C.main,
+  index: C.index,
   draft: "var(--series-5)",
 };
 
-/* Figure 3 (2248 × 1551) 内各模块的百分比框,仅在悬停或展开对应卡片时浮现柔和描边 */
-const FIG_REGIONS: Record<ModuleId, { x: number; y: number; w: number; h: number }[]> = {
-  input: [{ x: 1.2, y: 82.2, w: 22.6, h: 16.3 }],
+const ZONE_ORDER: ZoneId[] = ["input", "backbone", "lookahead", "main", "index", "draft"];
+
+/* Figure 3 (2248 × 1551) 上常驻划分的 6 个色块区域与角标位置(全部落在原图留白处,零遮挡文字) */
+const ZONE_RECTS: Record<ZoneId, ZoneRect[]> = {
+  input: [
+    {
+      x: 1.1,
+      y: 82.8,
+      w: 23.2,
+      h: 15.6,
+      showBadge: true,
+      badgeStyle: { left: "3px", top: "-11px" },
+    },
+  ],
   backbone: [
-    { x: 1.3, y: 15.8, w: 22.0, h: 66.0 },
-    { x: 25.6, y: 7.0, w: 73.0, h: 33.2 },
+    {
+      x: 1.3,
+      y: 15.9,
+      w: 22.1,
+      h: 65.9,
+      zIndex: 1,
+    },
+    {
+      x: 25.7,
+      y: 7.2,
+      w: 72.9,
+      h: 32.8,
+      zIndex: 1,
+      showBadge: true,
+      badgeStyle: { left: "8px", top: "6px" },
+    },
   ],
-  msa2: [{ x: 25.6, y: 41.3, w: 73.0, h: 56.8 }],
   lookahead: [
-    { x: 8.8, y: 31.2, w: 13.4, h: 39.2 },
-    { x: 65.8, y: 49.5, w: 31.2, h: 48.2 },
+    {
+      x: 17.3,
+      y: 29.8,
+      w: 5.4,
+      h: 41.6,
+      zIndex: 4,
+      showBadge: true,
+      badgeStyle: { left: "-1px", top: "-21px" },
+    },
   ],
-  draft: [{ x: 7.6, y: 3.4, w: 10.2, h: 12.2 }],
+  main: [
+    {
+      x: 26.8,
+      y: 42.8,
+      w: 37.8,
+      h: 53.9,
+      zIndex: 2,
+      showBadge: true,
+      badgeStyle: { left: "6px", top: "6px" },
+    },
+  ],
+  index: [
+    {
+      x: 65.8,
+      y: 49.4,
+      w: 31.2,
+      h: 47.3,
+      zIndex: 2,
+      showBadge: true,
+      badgeStyle: { left: "6px", top: "-23px" },
+    },
+  ],
+  draft: [
+    {
+      x: 1.5,
+      y: 3.8,
+      w: 21.7,
+      h: 11.2,
+      zIndex: 2,
+      showBadge: true,
+      badgeStyle: { left: "3px", top: "-11px" },
+    },
+  ],
+};
+
+/* 桌面端弹出卡片停靠在被点击区域的对侧空白区,保证当前点击的图块 100% 不被遮挡 */
+const POPOVER_POS: Record<ZoneId, CSSProperties> = {
+  input: { left: "26.2%", bottom: "3.2%" },
+  backbone: { left: "26.8%", bottom: "3.2%" },
+  lookahead: { left: "27.8%", top: "9.0%" },
+  main: { left: "65.6%", top: "7.4%", width: "33.2%" },
+  index: { left: "26.2%", bottom: "3.2%" },
+  draft: { left: "27.8%", top: "7.6%" },
 };
 
 export default function ArchViz({ lang = "zh" }: { lang?: Locale }) {
-  const [openIds, setOpenIds] = useState<ModuleId[]>([]);
-  const [focusId, setFocusId] = useState<ModuleId | null>(null);
-  const [hoverId, setHoverId] = useState<ModuleId | null>(null);
+  const [activeId, setActiveId] = useState<ZoneId | null>(null);
+  const [hoverId, setHoverId] = useState<ZoneId | null>(null);
   const [zoomOpen, setZoomOpen] = useState(false);
 
   const figSrc = withBase("/figures/minimax-m4-arch-fig3.png");
-  const allExpanded = openIds.length === MODULE_ORDER.length;
-  const highlightedId = hoverId ?? (focusId && openIds.includes(focusId) ? focusId : openIds[openIds.length - 1] ?? null);
 
   useEffect(() => {
-    if (!zoomOpen) return;
+    if (!zoomOpen && !activeId) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setZoomOpen(false);
+      if (event.key === "Escape") {
+        if (zoomOpen) setZoomOpen(false);
+        else setActiveId(null);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [zoomOpen]);
+  }, [zoomOpen, activeId]);
 
-  const toggleModule = (id: ModuleId) => {
-    setOpenIds((prev) => {
-      if (prev.includes(id)) {
-        const next = prev.filter((item) => item !== id);
-        if (focusId === id) setFocusId(next[next.length - 1] ?? null);
-        return next;
-      }
-      setFocusId(id);
-      return [...prev, id];
-    });
+  const toggleZone = (id: ZoneId) => {
+    setActiveId((cur) => (cur === id ? null : id));
   };
 
-  const toggleAll = () => {
-    if (allExpanded) {
-      setOpenIds([]);
-      setFocusId(null);
-    } else {
-      setOpenIds([...MODULE_ORDER]);
-      setFocusId( null );
-    }
-  };
+  const activeZone = activeId ? ARCH.zones[activeId] : null;
 
   return (
     <Stage title={ARCH.title[lang]} subtitle={ARCH.subtitle[lang]}>
@@ -88,13 +155,11 @@ export default function ArchViz({ lang = "zh" }: { lang?: Locale }) {
       </div>
 
       <div className="m4-paper-wrap">
-        <button
-          type="button"
-          className="m4-paper-btn"
-          onClick={() => setZoomOpen(true)}
-          aria-label={ARCH.zoomHint[lang]}
+        <div
+          className={`m4-paper-frame${activeId ? " has-selection" : ""}`}
+          onClick={() => setActiveId(null)}
         >
-          <span className="m4-paper-canvas">
+          <div className="m4-paper-canvas">
             <img
               src={figSrc}
               width={2248}
@@ -104,23 +169,121 @@ export default function ArchViz({ lang = "zh" }: { lang?: Locale }) {
               decoding="async"
               className="m4-paper-img"
             />
-            {highlightedId && !allExpanded &&
-              FIG_REGIONS[highlightedId].map((rect, idx) => (
-                <span
-                  key={`${highlightedId}-${idx}`}
-                  className="m4-paper-region"
+
+            {ZONE_ORDER.map((id, idx) => {
+              const zone = ARCH.zones[id];
+              const isSelected = activeId === id;
+              const isHovered = hoverId === id;
+              return ZONE_RECTS[id].map((rect, rIdx) => (
+                <button
+                  key={`${id}-${rIdx}`}
+                  type="button"
+                  className={`m4-zone-hit${isSelected ? " is-active" : ""}${isHovered ? " is-hover" : ""}`}
                   style={{
-                    ...tone(COLOR[highlightedId]),
+                    ...tone(COLOR[id]),
                     left: `${rect.x}%`,
                     top: `${rect.y}%`,
                     width: `${rect.w}%`,
                     height: `${rect.h}%`,
+                    zIndex: rect.zIndex ?? 2,
                   }}
-                  aria-hidden="true"
-                />
-              ))}
-          </span>
-        </button>
+                  aria-pressed={isSelected}
+                  aria-label={zone.name[lang]}
+                  onMouseEnter={() => setHoverId(id)}
+                  onMouseLeave={() => setHoverId((cur) => (cur === id ? null : cur))}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleZone(id);
+                  }}
+                >
+                  {rect.showBadge && (
+                    <span className="m4-zone-badge" style={rect.badgeStyle}>
+                      <span className="m4-zone-badge-num">{idx + 1}</span>
+                      <span className="m4-zone-badge-txt">{zone.badge[lang].slice(2)}</span>
+                    </span>
+                  )}
+                </button>
+              ));
+            })}
+
+            {activeId && activeZone && (
+              <div
+                className="m4-zone-popover m4-zone-popover-desktop"
+                style={{ ...tone(COLOR[activeId]), ...POPOVER_POS[activeId] }}
+                role="region"
+                aria-label={activeZone.name[lang]}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="m4-pop-head">
+                  <div className="m4-pop-titles">
+                    <span className="m4-pop-name">{activeZone.name[lang]}</span>
+                    <span className="m4-pop-spec">{activeZone.spec[lang]}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="m4-pop-close"
+                    aria-label={ARCH.cardClose[lang]}
+                    onClick={() => setActiveId(null)}
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="m4-pop-body">
+                  <div className="m4-pop-row">
+                    <span className="m4-arch-tag">{ARCH.fieldLabels.what[lang]}</span>
+                    <p>{activeZone.what[lang]}</p>
+                  </div>
+                  <div className="m4-pop-row">
+                    <span className="m4-arch-tag">{ARCH.fieldLabels.why[lang]}</span>
+                    <p>{activeZone.why[lang]}</p>
+                  </div>
+                  <div className="m4-pop-row">
+                    <span className="m4-arch-tag">{ARCH.fieldLabels.flow[lang]}</span>
+                    <p>{activeZone.flow[lang]}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {activeId && activeZone && (
+          <div
+            className="m4-zone-popover m4-zone-popover-mobile"
+            style={tone(COLOR[activeId])}
+            role="region"
+            aria-label={activeZone.name[lang]}
+          >
+            <div className="m4-pop-head">
+              <div className="m4-pop-titles">
+                <span className="m4-pop-name">{activeZone.name[lang]}</span>
+                <span className="m4-pop-spec">{activeZone.spec[lang]}</span>
+              </div>
+              <button
+                type="button"
+                className="m4-pop-close"
+                aria-label={ARCH.cardClose[lang]}
+                onClick={() => setActiveId(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="m4-pop-body">
+              <div className="m4-pop-row">
+                <span className="m4-arch-tag">{ARCH.fieldLabels.what[lang]}</span>
+                <p>{activeZone.what[lang]}</p>
+              </div>
+              <div className="m4-pop-row">
+                <span className="m4-arch-tag">{ARCH.fieldLabels.why[lang]}</span>
+                <p>{activeZone.why[lang]}</p>
+              </div>
+              <div className="m4-pop-row">
+                <span className="m4-arch-tag">{ARCH.fieldLabels.flow[lang]}</span>
+                <p>{activeZone.flow[lang]}</p>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="m4-paper-caption">
           <span>
@@ -128,6 +291,8 @@ export default function ArchViz({ lang = "zh" }: { lang?: Locale }) {
             <a href={ARCH.sourceUrl} target="_blank" rel="noopener noreferrer">
               {ARCH.sourceLink[lang]}
             </a>
+            {" · "}
+            <span className="m4-click-hint">{ARCH.clickHint[lang]}</span>
           </span>
           <button type="button" className="m4-zoom-link" onClick={() => setZoomOpen(true)}>
             <svg width={13} height={13} viewBox="0 0 16 16" aria-hidden="true">
@@ -139,78 +304,6 @@ export default function ArchViz({ lang = "zh" }: { lang?: Locale }) {
             {ARCH.zoomHint[lang]}
           </button>
         </div>
-      </div>
-
-      <div className="m4-guide-bar">
-        <span className="m4-guide-hint">{ARCH.guideHeading[lang]}</span>
-        <button type="button" className="viz-btn m4-guide-toggle" onClick={toggleAll}>
-          {allExpanded ? ARCH.collapseAll[lang] : ARCH.expandAll[lang]}
-        </button>
-      </div>
-
-      <div className="m4-arch-cards">
-        {MODULE_ORDER.map((id, index) => {
-          const mod = ARCH.modules[id];
-          const isOpen = openIds.includes(id);
-          return (
-            <div
-              key={id}
-              className={`m4-arch-card${isOpen ? " is-open" : ""}`}
-              style={tone(COLOR[id])}
-              onMouseEnter={() => setHoverId(id)}
-              onMouseLeave={() => setHoverId((cur) => (cur === id ? null : cur))}
-            >
-              <button
-                type="button"
-                className="m4-arch-card-head"
-                aria-expanded={isOpen}
-                onClick={() => toggleModule(id)}
-              >
-                <span className="m4-arch-idx" aria-hidden="true">
-                  {index + 1}
-                </span>
-                <span className="m4-arch-main">
-                  <span className="m4-arch-name">{mod.name[lang]}</span>
-                  <span className="m4-arch-spec">{mod.spec[lang]}</span>
-                </span>
-                <span className="m4-arch-loc">{mod.loc[lang]}</span>
-                <svg
-                  className="m4-arch-chev"
-                  width={14}
-                  height={14}
-                  viewBox="0 0 14 14"
-                  aria-hidden="true"
-                >
-                  <polyline
-                    points="3.2,5.2 7,9 10.8,5.2"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={1.7}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </button>
-
-              {isOpen && (
-                <div className="m4-arch-card-body">
-                  <div className="m4-arch-row">
-                    <span className="m4-arch-tag">{ARCH.fieldLabels.what[lang]}</span>
-                    <p>{mod.what[lang]}</p>
-                  </div>
-                  <div className="m4-arch-row">
-                    <span className="m4-arch-tag">{ARCH.fieldLabels.why[lang]}</span>
-                    <p>{mod.why[lang]}</p>
-                  </div>
-                  <div className="m4-arch-row">
-                    <span className="m4-arch-tag">{ARCH.fieldLabels.flow[lang]}</span>
-                    <p>{mod.flow[lang]}</p>
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })}
       </div>
 
       {zoomOpen && (

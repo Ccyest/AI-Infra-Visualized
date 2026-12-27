@@ -11,8 +11,8 @@ import type { Localized } from "../../lib/i18n";
 export const ARCH = {
   title: { zh: "M4 模型结构", en: "M4 model structure" },
   subtitle: {
-    zh: "68 层（前 4 层 dense + 后 64 层 MoE）· 共享 1D RoPE",
-    en: "68 layers (4 dense + 64 MoE) · shared 1D RoPE",
+    zh: "68 层（前 4 层 dense + 后 64 层 MoE）· 共享 1D RoPE · 点击图中色块查看模块说明",
+    en: "68 layers (4 dense + 64 MoE) · shared 1D RoPE · click any colored zone for details",
   },
   stats: [
     { value: "2.74T", label: { zh: "总参数", en: "total parameters" } },
@@ -21,8 +21,8 @@ export const ARCH = {
     { value: "7,168", label: { zh: "hidden size", en: "hidden size" } },
   ],
   figAlt: {
-    zh: "MiniMax-M4 技术报告 Figure 3 模型架构总览图：左侧为多模态输入与多层 MSA v2 + MoE 残差主干（含跨两层 lookahead 虚线），右上为混合路由 MoE，右下为 MSA2 双分支稀疏注意力。",
-    en: "Figure 3 from the MiniMax-M4 Technical Report showing multimodal inputs, stacked MSA v2 and MoE layers with two-layer lookahead, hybrid MoE routing (top right), and two-branch MSA2 sparse attention (bottom right).",
+    zh: "MiniMax-M4 技术报告 Figure 3 模型架构总览图，已按模块划分为 6 个可点击彩色区域。",
+    en: "Figure 3 from the MiniMax-M4 Technical Report partitioned into 6 clickable color-coded zones.",
   },
   sourcePrefix: { zh: "架构原图：", en: "Source: " },
   sourceLink: {
@@ -30,44 +30,44 @@ export const ARCH = {
     en: "Figure 3 from MiniMax-M4 Technical Report",
   },
   sourceUrl: "https://github.com/MiniMax-AI/MiniMax-M4/blob/main/docs/MiniMax_M4_Technical_Report.pdf",
-  zoomHint: { zh: "点击放大原图", en: "Click figure to zoom" },
-  zoomClose: { zh: "关闭 (Esc)", en: "Close (Esc)" },
-  guideHeading: {
-    zh: "点击下方模块展开拆解（再次点击收起）",
-    en: "Click a module to expand details (click again to collapse)",
+  clickHint: {
+    zh: "点击图中任意彩色区域弹出模块拆解",
+    en: "Click any colored zone in the diagram to inspect it",
   },
-  expandAll: { zh: "展开全部", en: "Expand all" },
-  collapseAll: { zh: "收起全部", en: "Collapse all" },
+  zoomHint: { zh: "放大原图", en: "Zoom figure" },
+  zoomClose: { zh: "关闭 (Esc)", en: "Close (Esc)" },
+  cardClose: { zh: "关闭说明", en: "Close details" },
   fieldLabels: {
     what: { zh: "是什么", en: "What it is" },
-    why: { zh: "为什么这么设计", en: "Why this design" },
-    flow: { zh: "怎么上下衔接", en: "How it connects" },
+    why: { zh: "为什么", en: "Why" },
+    flow: { zh: "怎么连", en: "Connects" },
   },
-  modules: {
+  zones: {
     input: {
+      badge: { zh: "① 多模态输入", en: "① Inputs" },
       name: {
         zh: "多模态输入与共享 1D RoPE",
         en: "Multimodal input & shared 1D RoPE",
       },
       spec: {
-        zh: "文本 embedding + 631M ViT (32L) · 1/4~1/8 压缩",
-        en: "Text embedding + 631M ViT (32L) · 4–8× compression",
+        zh: "文本 Embedding + 631M ViT (32L) · 1/4~1/8 压缩",
+        en: "Text Embedding + 631M ViT (32L) · 4–8× compression",
       },
-      loc: { zh: "图左下角", en: "Bottom-left" },
       what: {
-        zh: "文本走常规 Embedding；图片和视频走约 631M 参数、32 层的 MiniMax ViT（编码器内部用 3D RoPE）。输入端先把连续两帧的 14 × 14 像素打成一个时空 patch，输出端再经两级 MLP projector 把相邻 2 × 2 个位置合并成 1 个视觉 token。",
-        en: "Text goes through standard token embeddings; images and video go through the ~631M-parameter, 32-layer MiniMax ViT (which uses 3D RoPE internally). Two consecutive frames × 14 × 14 pixels form one input patch, and a two-stage MLP projector merges neighboring 2 × 2 outputs into one visual token.",
+        zh: "文本走常规 Embedding；图片与视频经约 631M 参数、32 层的 MiniMax ViT（内部带 3D RoPE），先把两帧 × 14 × 14 像素打成时空 patch，输出端再由两级 MLP projector 按 2 × 2 合并为 1 个视觉 token。",
+        en: "Text uses token embeddings; images and video pass through a ~631M-parameter, 32-layer MiniMax ViT (with internal 3D RoPE) that groups 2 frames × 14 × 14 pixels per patch and merges 2 × 2 outputs into 1 visual token via a two-stage MLP projector.",
       },
       why: {
-        zh: "时空两步压缩把单张图片的 token 数压到原来的 1/4，成对视频帧压到 1/8，避免多模态长输入进主干后把算力和 KV cache 撑爆。",
-        en: "Two-step spatiotemporal compression cuts image token counts to 1/4 and video frame pairs to 1/8, preventing high-resolution visual inputs from overwhelming backbone compute and KV cache.",
+        zh: "时空两步压缩把图片 token 数压到 1/4、成对视频帧压到 1/8，避免高分辨率多模态输入进主干后撑爆算力与 KV cache。",
+        en: "Two-step spatiotemporal compression shrinks token counts to 1/4 for images and 1/8 for video frame pairs, keeping long multimodal sequences affordable in backbone compute and KV cache.",
       },
       flow: {
-        zh: "压缩后的视觉 token 按顺序填入文本序列的视觉占位符，与文本 token 排在同一条序列里送入 68 层主干，共用同一套 1D RoPE（只作用在每个 head 的 64 个通道上，并用 YaRN 扩展到 1M 上下文）。",
-        en: "Fused visual tokens fill placeholder slots inline with text tokens in a single sequence entering the 68-layer backbone, sharing one set of 1D RoPE positions (applied to 64 channels per head and rescaled with YaRN to 1M tokens).",
+        zh: "融合后的视觉 token 直接填入文本序列的占位符，拼成同一条序列送入主干，共用一套 1D RoPE（仅作用于每 head 的 64 维，配合 YaRN 扩至 1M 上下文）。",
+        en: "Fused visual tokens fill inline placeholders alongside text tokens in one sequence entering the backbone, sharing unified 1D RoPE (on 64 dims per head, rescaled via YaRN to 1M tokens).",
       },
     },
     backbone: {
+      badge: { zh: "② 68L 主干 & MoE", en: "② 68L & MoE" },
       name: {
         zh: "68 层主干与混合路由 MoE",
         en: "68-layer backbone & hybrid-routed MoE",
@@ -76,87 +76,109 @@ export const ARCH = {
         zh: "前 4 层 dense + 后 64 层 MoE · 384+1 专家 top-4",
         en: "4 dense + 64 MoE · 384+1 experts top-4",
       },
-      loc: { zh: "图左列 + 右上框", en: "Left stack + top-right" },
       what: {
-        zh: "主干堆叠 68 层（hidden size 7,168），每层依次做 MSA v2 稀疏注意力和前馈网络并带残差相加。前 4 层用普通 dense FFN，后 64 层全部是 MoE：每层含 1 个固定激活的紫色 Shared Expert 和 384 个橙色 Routed Expert（每 token 选 top-4，FFN 中间维度 5,120）。",
-        en: "The 68-layer backbone (hidden size 7,168) alternates MSA v2 sparse attention and FFN blocks with residual connections. The first 4 layers use dense FFNs; the remaining 64 use MoE with 1 always-active purple Shared Expert plus 384 coral Routed Experts (top-4 per token, FFN intermediate size 5,120).",
+        zh: "主干共 68 层（hidden 7,168）：前 4 层为普通 dense FFN，后 64 层为 MoE，每层含 1 个常驻紫色 Shared Expert + 384 个橙色 Routed Expert（每 token 选 top-4，FFN 中间维度 5,120）。",
+        en: "The 68-layer backbone (hidden 7,168) uses dense FFNs in the first 4 layers and MoE in the remaining 64: 1 always-on purple Shared Expert plus 384 coral Routed Experts (top-4 per token, intermediate size 5,120).",
       },
       why: {
-        zh: "总参数拉到 2.74T 撑起模型容量，但每个 token 只激活 66B 参数控制计算成本。同时看图右上角：文本 token 用常规 Token Choice（每个 token 选 4 个专家），而连续视觉 token 彼此高度相似，改用 Expert Choice（让每个专家反过来挑高分视觉 token），给单专家的视觉负载封顶，防热点过载。",
-        en: "Scaling total capacity to 2.74T while activating only 66B per token keeps FLOPs bounded. As shown at top right, text uses standard Token Choice (each token picks 4 experts), whereas highly similar visual tokens switch to block-wise Expert Choice (each expert picks its top visual tokens), capping visual load per expert.",
+        zh: "2.74T 总参数撑起容量，每步仅激活 66B 省算力。右上角展示双路由：文本用 Token Choice（token 挑专家）；高度相似的连续视觉块改用 Expert Choice（专家反挑高分视觉 token），给单专家视觉负载封顶。",
+        en: "2.74T total parameters provide capacity while 66B active keep FLOPs low. Top-right shows dual routing: text uses Token Choice, whereas similar contiguous visual tokens switch to Expert Choice so each expert caps its own visual load.",
       },
       flow: {
-        zh: "每层 MoE 接收本层 MSA v2 残差相加后的隐状态，Router 分流后的专家输出与残差汇合传给下一层；第 68 层输出经顶部 LM Head 产生词表预测。",
-        en: "Each MoE block takes the post-MSA v2 residual stream, sums shared and routed expert outputs back into the residual path for the next layer, and feeds the final LM Head after layer 68.",
-      },
-    },
-    msa2: {
-      name: {
-        zh: "MSA2 双分支稀疏注意力（Index + Main）",
-        en: "MSA2 two-branch sparse attention (Index + Main)",
-      },
-      spec: {
-        zh: "Index: 16H · 4→1 选 Top-128 | Main: 128Q:1KV · 256d",
-        en: "Index: 16H · 4→1 Top-128 | Main: 128Q:1KV · 256d",
-      },
-      loc: { zh: "图右下虚线框", en: "Bottom-right box" },
-      what: {
-        zh: "图右下角把 MSA v2 拆成两条配合的支路：右侧紫色 Indexer 用 16 个 128 维 index head，把每 4 个相邻 K_idx 压缩成 1 个（compress），用点积算分并取窗口最大值，挑出 Top-128 个 block ID（每块 16 个 token，共 2,048 个 token）；左侧 Main Branch 让 128 个 query head 共享 1 个 256 维 KV 向量，只在被紫色箭头点亮的 2,048 个 token 上做精确 softmax attention。",
-        en: "At bottom right, MSA v2 splits into two branches: the purple Indexer uses 16 128-d heads, pools every 4 consecutive K_idx into 1 (compress), scores blocks by max dot product, and picks Top-128 block IDs (16 tokens each, 2,048 tokens total); the Main Branch shares a single 256-d KV vector across 128 query heads and runs exact softmax attention on those 2,048 selected tokens only.",
-      },
-      why: {
-        zh: "1M 上下文全量算 attention 既慢又费显存。双分支把每步读取量钉死在 2,048 个 token；128Q:1KV 共享单向量让单 token KV cache 缩小 4 倍并喂饱矩阵算力（FP8 decode kernel 吞吐达 MSA 的 8.00×）。看图中红白分段：KV 前 64 维带 RoPE（红），后 192 维为 NoPE（白）；K 用满 256 维，V 只取白色 192 维，避免把绝对位置带进输出，省掉容易引入低精度舍入误差的反向旋转。",
-        en: "Full attention over 1M tokens blows up both latency and memory. Two branches cap reads at 2,048 tokens; sharing one KV vector across 128 query heads shrinks KV cache by 4× while raising arithmetic intensity (8.00× FP8 decode kernel throughput vs. MSA). Notice the red/white split: 64 dims carry RoPE (red) and 192 are NoPE (white); K uses all 256 dims while V slices only the 192 NoPE dims, avoiding position leakage and lossy inverse rotations.",
-      },
-      flow: {
-        zh: "Indexer（训练时断梯度，靠 KL loss 对齐主分支）只把选中的 128 个 block ID 传给左侧 Main Branch；Main Branch 取出对应 KV 完成 Sparse Attention，经 Linear 投回主干残差流。",
-        en: "The Indexer (gradient-detached during training and aligned via KL loss) passes only the 128 selected block IDs to the Main Branch, which gathers those KV blocks, runs Sparse Attention, and projects back into the residual stream.",
+        zh: "每层承接 MSA v2 残差输出，经 Router 分流计算后加回残差流送入下一层；第 68 层结束后进入左上角 LM Head。",
+        en: "Each MoE block consumes the post-MSA v2 residual state, adds shared and routed expert outputs back to the residual stream for the next layer, and feeds the top-left LM Head after layer 68.",
       },
     },
     lookahead: {
+      badge: { zh: "③ Lookahead", en: "③ Lookahead" },
       name: {
         zh: "Lookahead 跨层提前选块（n − 2 → n）",
         en: "Indexer Lookahead (n − 2 → n)",
       },
       spec: {
-        zh: "读第 n − 2 层残差 · 提前 2 层掩盖选块与取 KV 延迟",
-        en: "Reads layer n − 2 residual · hides indexing & KV fetch",
+        zh: "读第 n − 2 层残差 X′ₙ₋₂ · 掩盖选块与 SSD 取 KV 延迟",
+        en: "Reads layer n − 2 state X′ₙ₋₂ · hides indexing & KV fetch",
       },
-      loc: { zh: "图左紫色虚线 + X′ₙ₋₂", en: "Purple wire + X′ₙ₋₂" },
       what: {
-        zh: "看图左侧主干里的紫色虚线 lookahead 与右下角两个输入符号：从第 2 层起（n ≥ 2），第 n 层 Main Branch 读的仍是当前层输入 Xₙ，但它的 Indexer 改读两层之前（第 n − 2 层）刚算完 MSA v2、还没进 MoE 时的残差状态 X′ₙ₋₂。前两层（n = 0, 1）没有更早层可读，仍用自身输入。",
-        en: "Follow the purple dashed lookahead arrow on the left stack and the two inputs at bottom right: for layer n ≥ 2, the Main Branch still reads Xₙ, whereas layer n's Indexer reads X′ₙ₋₂ from two layers earlier (right after layer n − 2's MSA v2 and before its MoE). Layers 0 and 1 have no earlier state and use their own input.",
+        zh: "看这条跨两层的紫色虚线：从第 2 层起（n ≥ 2），第 n 层要读哪些 KV block，提前在两层前取第 n − 2 层刚算完 MSA v2、未进 MoE 的残差 X′ₙ₋₂ 来决定（第 0、1 层仍用自身输入）。",
+        en: "Follow this purple dashed wire spanning two layers: for layer n ≥ 2, block selection taps X′ₙ₋₂ from layer n − 2 (right after its MSA v2, before its MoE) instead of waiting for layer n's own input (layers 0 and 1 use their own input).",
       },
       why: {
-        zh: "如果不提前，第 n 层必须先串行等 Indexer 打分选块、再等主机内存或 SSD（MFlashKV）把选中的 KV 搬进 HBM，计算单元只能空转。提前两层触发后，中间隔着「第 n − 2 层 MoE + 第 n − 1 层 MSA v2 + 第 n − 1 层 MoE」三个大计算块的时间窗，选块和异步取 KV 完全藏在后台并行完成。",
-        en: "Without lookahead, layer n would stall waiting for block scoring and offloaded KV fetches from host RAM or SSD (MFlashKV) on the critical path. Triggering two layers early opens a parallel window spanning two MoE blocks and one attention block, hiding both index scoring and asynchronous KV prefetching behind main compute.",
+        zh: "若等算到第 n 层才选块并从主机内存/SSD（MFlashKV）搬 KV，计算单元会卡在关键路径空等。提前两层可借中间「2 个 MoE + 1 个 MSA v2」的时间窗把打分和异步取 KV 完全藏进后台。",
+        en: "Selecting blocks and fetching offloaded KV from host RAM or SSD (MFlashKV) at layer n would stall the critical path. Starting two layers early hides scoring and async KV prefetch behind two MoE blocks and one attention block.",
       },
       flow: {
-        zh: "信号从第 n − 2 层的 attention 后残差节点分叉引出，提前喂给第 n 层专属的 Indexer 算出 block ID 并启动 KV 预取；等主干一路算到第 n 层时，所需 KV 已在 HBM 就绪。",
-        en: "Tapped from layer n − 2's post-attention residual node, X′ₙ₋₂ drives layer n's own Indexer weights and kicks off KV prefetching early so the 2,048 target tokens sit ready in HBM before layer n's Main Branch starts.",
+        zh: "从第 n − 2 层 attention 后残差节点分叉引出 X′ₙ₋₂，送入右下角第 n 层专属的 Indexer 提前算完 Top-128 block ID 并预取 KV 到 HBM。",
+        en: "Tapped after layer n − 2's attention residual addition, X′ₙ₋₂ feeds layer n's Indexer (bottom right) to compute Top-128 block IDs and prefetch KV into HBM before layer n starts.",
+      },
+    },
+    main: {
+      badge: { zh: "④ Main Branch", en: "④ Main Branch" },
+      name: {
+        zh: "Main Branch 共享 KV 与无旋转 V 精算",
+        en: "Main Branch (Shared KV & rotary-free V)",
+      },
+      spec: {
+        zh: "128Q : 1KV · 256d (64 RoPE + 192 NoPE) · 读 2,048 tok",
+        en: "128Q : 1KV · 256d (64 RoPE + 192 NoPE) · 2,048 tok",
+      },
+      what: {
+        zh: "128 个 query head 共享 1 个 256 维缓存向量 KV，只在右侧 Indexer 选出的 128 个紫色高亮 block（每块 16 token，共 2,048 token）上做精确 softmax Sparse Attention。",
+        en: "128 query heads share a single 256-d cached KV vector and run exact softmax Sparse Attention solely over the 128 purple-highlighted blocks (16 tokens each, 2,048 tokens total) chosen by the Indexer.",
+      },
+      why: {
+        zh: "128Q 共读同一份 KV 让单 token 缓存缩小 4 倍并撑满矩阵算力（FP8 decode 吞吐达 MSA 的 8.00×）。注意红白分段：前 64 维带 RoPE（红），后 192 维为 NoPE（白）；K 用满 256 维，V 只切白色 192 维，避免把绝对位置带进输出，省去易留低精度舍入误差的反向旋转。",
+        en: "Sharing one KV across 128 heads cuts KV cache 4× and boosts arithmetic intensity (8.00× FP8 decode throughput vs. MSA). K uses all 256 dims (64 red RoPE + 192 white NoPE), while V slices only the 192 white NoPE dims, avoiding position leakage and lossy inverse rotations.",
+      },
+      flow: {
+        zh: "读取本层输入 Xₙ 算出 Q 与共享 KV，结合右侧 Top-k 传来的 block ID 收集 2,048 个历史 token 完成注意力，经 Linear 写回主干残差。",
+        en: "Projects current layer input Xₙ into Q and shared KV, gathers the 2,048 tokens indexed by Top-k from the right branch, runs Sparse Attention, and projects back via Linear.",
+      },
+    },
+    index: {
+      badge: { zh: "⑤ Index Branch", en: "⑤ Index Branch" },
+      name: {
+        zh: "Index Branch 压缩多头打分器（Indexer）",
+        en: "Index Branch compressed multi-head Indexer",
+      },
+      spec: {
+        zh: "16 heads · 128d · 4→1 compress · 选 Top-128 blocks",
+        en: "16 heads · 128d · 4→1 compress · selects Top-128 blocks",
+      },
+      what: {
+        zh: "维护独立的 128 维小索引键 K_idx，每 4 个相邻 K_idx 按学习权重压成 1 个紫色块（compress，每 16-token block 仅留 4 个键）；16 个 Q_idx 做点积后取所有 head 与窗口最大值（免算 exp），挑出 Top-128 个 block。",
+        en: "Maintains separate 128-d index keys K_idx and pools every 4 consecutive keys into 1 (compress, 4 keys per 16-token block); 16 index heads score keys by dot product, take the max across heads and windows (no exp), and pick Top-128 blocks.",
+      },
+      why: {
+        zh: "4→1 压缩把索引缓存和打分计算量同时砍到 1/4；16-token 细粒度选块比上一代 128-token 大块细 8 倍，且 8-bit 下单块刚好 4 KiB 对齐 SSD 页大小。",
+        en: "4→1 pooling cuts index cache and scoring FLOPs by 4×; 16-token blocks give 8× finer recall than MSA's 128-token blocks while matching one 4 KiB SSD page at 8-bit KV precision.",
+      },
+      flow: {
+        zh: "接收提前两层的 X′ₙ₋₂ 打分，把选出的 128 个 block ID（固定包含首块与邻近块）通过紫色 Top-k 箭头喂给左侧 Main Branch；训练时断梯度，用 KL loss 对齐主分支。",
+        en: "Consumes lookahead state X′ₙ₋₂, sends the 128 selected block IDs (always keeping the first and local blocks) via the purple Top-k arrow to Main Branch; detached in training and supervised via KL loss.",
       },
     },
     draft: {
+      badge: { zh: "⑥ 输出 & DSpark", en: "⑥ Output & DSpark" },
       name: {
-        zh: "DSpark Draft Model 投机解码旁路",
-        en: "DSpark draft model (speculative decoding)",
+        zh: "LM Head 输出与 DSpark 投机解码草稿头",
+        en: "LM Head output & DSpark draft model",
       },
       spec: {
-        zh: "5 层 dense · stop-grad 无回传 · 原图省略（见 §2.4.3）",
-        en: "5L dense · stop-grad · omitted in Fig. 3 (see §2.4.3)",
+        zh: "主干 LM Head + 旁挂 5L dense DSpark（报告 §2.4.3 · stop-grad）",
+        en: "LM Head + 5L dense DSpark sidecar (§2.4.3 · stop-grad)",
       },
-      loc: { zh: "主干输出旁挂（§2.4.3）", en: "Backbone sidecar (§2.4.3)" },
       what: {
-        zh: "Figure 3 原图只画了 2.74T 主模型本体；报告 §2.4.3 说明，主干输出端还旁挂了一个 5 层 dense 的轻量级 DSpark draft model（早期预训练先挂单层 MTP 加速主模型收敛，从 1M 长上下文阶段起替换为 DSpark，并随主模型一路训练完 SFT 和 RL）。",
-        en: "Figure 3 depicts the 2.74T main model only; Section 2.4.3 adds a lightweight 5-layer dense DSpark draft model attached alongside the backbone output (replacing an early single-layer MTP module from the 1M-context stage onward through SFT and RL).",
+        zh: "图左上角为主干第 68 层后的 LM Head 输出；报告 §2.4.3 补充说明，主干输出端还旁挂了一个 5 层 dense 的 DSpark draft model（从 1M 长上下文阶段起替换早期单层 MTP，一路联合训练完 SFT 与 RL）。",
+        en: "Top-left shows the 68-layer LM Head output; Section 2.4.3 adds a 5-layer dense DSpark draft model attached at the output (replacing an early 1-layer MTP module from the 1M-context stage through SFT and RL).",
       },
       why: {
-        zh: "主模型哪怕每步只激活 66B 参数，逐 token 自回归解码每次也要串行跑完 68 层。用 5 层小模型做投机解码（speculative decoding），先快速草拟一串候选 token，再让 68 层主模型一次并行验证通过多个 token，大幅降低生成延迟；同时加了 stop-grad，DSpark 的 loss 不回传主模型，避免小草稿头干扰主干表征。",
-        en: "Even at 66B active parameters, autoregressive decoding still steps serially through all 68 layers per token. The 5-layer DSpark model drafts multiple candidate tokens cheaply so the 68-layer backbone can verify several tokens in one parallel pass; stop-grad blocks draft loss from backpropagating into the backbone so main representations stay unperturbed.",
+        zh: "自回归逐 token 跑完 68 层延迟高。用 5 层小模型先快速草拟多个候选 token，再交给 68 层主模型一次并行验证通过多步；反传加 stop-grad 截断梯度，防止草稿头 loss 干扰主模型表征。",
+        en: "Stepping serially through 68 layers per token is slow. The 5-layer DSpark model cheaply drafts multiple tokens for the 68-layer backbone to verify in one parallel pass; stop-grad prevents draft loss from perturbing backbone weights.",
       },
       flow: {
-        zh: "前向时读取主干顶层隐状态与输入序列预测草稿 token；反向传播时梯度在连接处截断（stop-grad）；线上推理时与主干 LM Head 配合完成草拟与并行验证。",
-        en: "In the forward pass it reads backbone hidden states and token inputs to propose draft tokens; in the backward pass gradients stop at the attachment boundary (stop-grad); in serving it pairs with the main LM Head for draft-and-verify decoding.",
+        zh: "前向读取主干顶层隐状态与输入 token 预测草稿序列，反向在挂载边界 stop-grad 无回传，推理时与 LM Head 协同完成草拟与验证。",
+        en: "Reads top-layer backbone states and token inputs forward, stops gradients at the attachment boundary backward, and pairs with LM Head for speculative decoding at serving time.",
       },
     },
   },

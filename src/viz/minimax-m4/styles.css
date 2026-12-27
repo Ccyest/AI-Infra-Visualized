@@ -194,26 +194,14 @@
 .m4-stat b { display: block; font-size: 1.2rem; color: var(--ink); font-variant-numeric: tabular-nums; }
 
 .m4-paper-wrap {
-  margin-bottom: 1rem;
+  margin-bottom: 0.1rem;
 }
 
-.m4-paper-btn {
-  display: block;
-  width: 100%;
-  padding: 0.65rem 0.75rem;
+.m4-paper-frame {
+  padding: 0.75rem;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: white;
-  cursor: zoom-in;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-.m4-paper-btn:hover {
-  border-color: var(--axis);
-  box-shadow: 0 2px 12px color-mix(in srgb, black 8%, transparent);
-}
-.m4-paper-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .m4-paper-canvas {
@@ -227,16 +215,184 @@
   width: 100%;
   height: auto;
   border-radius: 3px;
+  user-select: none;
 }
 
-.m4-paper-region {
+/* 原图上常驻划分的 6 个彩色热区 */
+.m4-zone-hit {
   position: absolute;
-  border: 2px solid var(--m4-c, var(--accent));
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--m4-c, var(--accent)) 8%, transparent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--m4-c, var(--accent)) 16%, transparent);
+  padding: 0;
+  border: 2px solid color-mix(in srgb, var(--m4-c, var(--accent)) 72%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--m4-c, var(--accent)) 7%, transparent);
+  cursor: pointer;
+  font: inherit;
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    opacity 0.18s ease;
+}
+
+.m4-paper-frame.has-selection .m4-zone-hit:not(.is-active):not(.is-hover) {
+  opacity: 0.58;
+  background: color-mix(in srgb, var(--m4-c, var(--accent)) 4%, transparent);
+}
+
+.m4-zone-hit:hover,
+.m4-zone-hit.is-hover {
+  border-color: var(--m4-c, var(--accent));
+  background: color-mix(in srgb, var(--m4-c, var(--accent)) 14%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--m4-c, var(--accent)) 22%, transparent);
+}
+
+.m4-zone-hit.is-active {
+  border-width: 2.5px;
+  border-color: var(--m4-c, var(--accent));
+  background: color-mix(in srgb, var(--m4-c, var(--accent)) 14%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--m4-c, var(--accent)) 28%, transparent);
+}
+
+.m4-zone-hit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 每个彩色区域的轻量角标 */
+.m4-zone-badge {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.24rem;
+  padding: 0.08rem 0.4rem 0.08rem 0.16rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--m4-c, var(--accent)) 92%, black);
+  color: white;
+  font-size: 0.68rem;
+  font-weight: 650;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px color-mix(in srgb, black 22%, transparent);
   pointer-events: none;
+}
+
+.m4-zone-badge-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.96rem;
+  height: 0.96rem;
+  border-radius: 50%;
+  background: color-mix(in srgb, white 24%, transparent);
+  font-size: 0.64rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 点击彩色热区后弹出的详细说明卡片 */
+.m4-zone-popover {
+  border: 1.5px solid var(--m4-c, var(--accent));
+  border-top-width: 3.5px;
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 12px 34px color-mix(in srgb, black 26%, transparent);
   animation: m4-fade-in 0.18s ease;
+}
+
+.m4-zone-popover-desktop {
+  position: absolute;
+  z-index: 12;
+  width: min(440px, 50%);
+  max-height: 86%;
+  overflow-y: auto;
+}
+
+.m4-zone-popover-mobile {
+  display: none;
+  margin-top: 0.6rem;
+}
+
+.m4-pop-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.58rem 0.72rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--m4-c, var(--accent)) 8%, var(--surface));
+}
+
+.m4-pop-titles {
+  min-width: 0;
+}
+
+.m4-pop-name {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.m4-pop-spec {
+  display: block;
+  margin-top: 0.14rem;
+  font-size: 0.74rem;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.m4-pop-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.m4-pop-close:hover {
+  color: var(--ink);
+  border-color: var(--ink-2);
+}
+
+.m4-pop-body {
+  padding: 0.6rem 0.75rem 0.68rem;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.m4-pop-row {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.28rem 0.55rem;
+}
+.m4-pop-row p {
+  margin: 0;
+  font-size: 0.81rem;
+  line-height: 1.56;
+  color: var(--ink-2);
+}
+
+.m4-arch-tag {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--m4-c, var(--accent));
+  background: color-mix(in srgb, var(--m4-c, var(--accent)) 13%, var(--page-2));
+  border-radius: 4px;
+  padding: 0.08rem 0.38rem;
+  width: fit-content;
+  white-space: nowrap;
 }
 
 .m4-paper-caption {
@@ -245,7 +401,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.35rem 1rem;
-  margin-top: 0.45rem;
+  margin-top: 0.48rem;
   font-size: 0.8rem;
   color: var(--muted);
 }
@@ -256,6 +412,9 @@
 }
 .m4-paper-caption a:hover {
   color: var(--ink);
+}
+.m4-click-hint {
+  color: var(--ink-2);
 }
 
 .m4-zoom-link {
@@ -275,156 +434,6 @@
 .m4-zoom-link:hover {
   color: var(--ink);
   border-color: var(--ink-2);
-}
-
-.m4-guide-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem 0.8rem;
-  margin: 0.9rem 0 0.55rem;
-}
-.m4-guide-hint {
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--ink-2);
-}
-.m4-guide-toggle {
-  height: 1.72rem;
-  padding: 0 0.6rem;
-  font-size: 0.78rem;
-  background: var(--surface);
-}
-
-.m4-arch-cards {
-  display: grid;
-  gap: 0.48rem;
-}
-
-.m4-arch-card {
-  border: 1px solid var(--border);
-  border-left: 3.5px solid var(--m4-c, var(--accent));
-  border-radius: 5px;
-  background: var(--surface);
-  transition: border-color 0.2s ease, background 0.2s ease;
-}
-.m4-arch-card:hover {
-  border-color: color-mix(in srgb, var(--m4-c, var(--accent)) 55%, var(--border));
-  border-left-color: var(--m4-c, var(--accent));
-}
-.m4-arch-card.is-open {
-  border-color: color-mix(in srgb, var(--m4-c, var(--accent)) 65%, var(--border));
-  border-left-color: var(--m4-c, var(--accent));
-}
-
-.m4-arch-card-head {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  width: 100%;
-  padding: 0.62rem 0.82rem;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.m4-arch-card-head:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.m4-arch-idx {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.35rem;
-  height: 1.35rem;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--m4-c, var(--accent)) 16%, var(--page-2));
-  color: var(--m4-c, var(--accent));
-  font-size: 0.75rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
-.m4-arch-main {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.2rem 0.6rem;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.m4-arch-name {
-  font-size: 0.9rem;
-  font-weight: 650;
-  color: var(--ink);
-  line-height: 1.35;
-}
-
-.m4-arch-spec {
-  font-size: 0.78rem;
-  color: var(--muted);
-  line-height: 1.35;
-}
-
-.m4-arch-loc {
-  font-size: 0.74rem;
-  color: var(--ink-2);
-  background: var(--page-2);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 0.08rem 0.5rem;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.m4-arch-chev {
-  color: var(--muted);
-  flex-shrink: 0;
-  transition: transform 0.22s ease, color 0.18s ease;
-}
-.m4-arch-card.is-open .m4-arch-chev {
-  transform: rotate(180deg);
-  color: var(--ink);
-}
-
-.m4-arch-card-body {
-  border-top: 1px solid var(--border);
-  padding: 0.72rem 0.9rem 0.8rem;
-  display: grid;
-  gap: 0.52rem;
-  animation: m4-fade-in 0.2s ease;
-}
-
-.m4-arch-row {
-  display: grid;
-  grid-template-columns: 7.5rem minmax(0, 1fr);
-  align-items: baseline;
-  gap: 0.35rem 0.75rem;
-}
-.m4-arch-row p {
-  margin: 0;
-  font-size: 0.86rem;
-  line-height: 1.65;
-  color: var(--ink-2);
-}
-
-.m4-arch-tag {
-  display: inline-block;
-  font-size: 0.75rem;
-  font-weight: 650;
-  color: var(--m4-c, var(--accent));
-  background: color-mix(in srgb, var(--m4-c, var(--accent)) 12%, var(--page-2));
-  border-radius: 4px;
-  padding: 0.1rem 0.42rem;
-  width: fit-content;
-  white-space: nowrap;
 }
 
 .m4-lightbox {
@@ -482,10 +491,13 @@
   height: auto;
 }
 
-@media (max-width: 640px) {
-  .m4-paper-btn { padding: 0.42rem; }
-  .m4-arch-loc { display: none; }
-  .m4-arch-row { grid-template-columns: 1fr; gap: 0.22rem; }
+@media (max-width: 760px) {
+  .m4-paper-frame { padding: 0.45rem; }
+  .m4-zone-badge { padding: 0.06rem; }
+  .m4-zone-badge-txt { display: none; }
+  .m4-zone-popover-desktop { display: none; }
+  .m4-zone-popover-mobile { display: block; }
+  .m4-pop-row { grid-template-columns: 1fr; gap: 0.2rem; }
 }
 
 /* ---------------- BlockSelectViz ---------------- */
