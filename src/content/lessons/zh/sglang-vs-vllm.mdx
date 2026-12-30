@@ -99,7 +99,7 @@ vLLM 0.29.0 用多进程执行时，EngineCore 和 GPU Worker 各自保存请求
 
 2026 年 12 月 30 日，我用 SGLang + Miles 和 vLLM + [TRL](https://huggingface.co/docs/trl/v1.21.0/en/grpo_trainer) 跑了同样的 112 道 [HotpotQA](https://huggingface.co/datasets/hotpotqa/hotpot_qa) 多跳问答题。Qwen3-4B 从十篇文章中选一篇读，读完再选第二篇，最后回答并标出依据。每步 GRPO 用 8 道题，每题采样 4 次。一张 H200 训练，另一张采样。
 
-下载[实验记录和复现脚本](../../benchmarks/sglang-vs-vllm-agent-rl.zip)，解压后运行 `python3 tables.py --zh` 就能核对下文的三张表。前两张用本次实测记录计算，第三张按 Miles 公开数据换算。
+解压[实验记录和复现脚本](../../benchmarks/sglang-vs-vllm-agent-rl.zip)，运行 `python3 tables.py --zh` 可复现下文的表格。前两张表用的是本次实测记录，跨节点同步耗时来自 Miles 和 vLLM 的公开报告。
 
 ### 训练端能复现采样时的概率吗？
 
@@ -141,25 +141,55 @@ SGLang 用的是 Triton 后端。两边每个 token 在每层都返回了 8 个�
 
 训练完一步，新权重要从训练端发回采样卡。下面这组 GLM-5 实验里，每张采样卡只用到 1/64 的路由专家权重。[Miles 在训练端复用 SGLang 的权重加载代码](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59)，切好分片，[直接写到对应的 GPU 上](https://www.lmsys.org/blog/2026-04-29-p2p-update/)。
 
-[Miles 在 H100 80GB 集群上测了六个完整模型](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results)。**两列都用 SGLang**，比较 NCCL 广播和 P2P 直传。表中节点数按单侧算，GLM-5 用了 16 个训练节点和 16 个采样节点。传输桶大小为 1 GB，表中耗时为第 3～12 步的平均单次更新时间。Kimi-K2 的 P2P 耗时包含重新量化。
+[vLLM 的 Ray Direct Transport（RDT）方案](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer)在启动时记录每个 Worker 怎么切分权重。同步时，训练端照着这份记录切好权重，Worker 只拉取自己需要的分片。
 
-| 模型 | 节点数 | 广播 (s) | P2P (s) |
-| --- | ---: | ---: | ---: |
-| GLM-4.7-9B-Flash | 1 | 2.51 | 4.23 |
-| Qwen3-30B-A3B | 2 | 2.67 | 2.16 |
-| GLM-4.5-Air | 4 | 5.00 | 2.64 |
-| Qwen3-235B-A22B | 8 | 10.75 | 3.16 |
-| GLM-5 | 16 | 58.30 | 8.48 |
-| Kimi-K2 | 32 | 53.28 | 7.23 |
+[Miles](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) 和 [vLLM](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer) 都用 H100，耗时单位为秒，节点数按「训练 + 采样」列出。每行对比 NCCL 广播和分片传输，SGLang 用 Miles P2P，vLLM 用 RDT。vLLM 没有公布 Kimi-K2 的广播耗时。
 
-GLM-5 每次更新用 P2P 能省 **49.82 秒**。换到 GLM-4.7-9B-Flash，广播反而更快。[vLLM 也支持分片传输](https://docs.vllm.ai/en/v0.36.0/training/weight_updates/engines/sharded_rdt/)。大规模 MoE 后训练我选 SGLang + Miles，主要因为换并行配置时，训推两端只需维护一套权重切分规则。
+<div class="svv-weight-sync">
+
+| 模型 | 引擎 | 节点 | 广播 | 分片 |
+| --- | ---: | ---: | ---: | ---: |
+| GLM-4.7-9B-Flash | SGLang | 1+1 | 2.51 | 4.23 |
+| Qwen3-30B-A3B | SGLang | 2+2 | 2.67 | 2.16 |
+| GLM-4.5-Air | SGLang | 4+4 | 5.00 | 2.64 |
+| Qwen3-235B-A22B | SGLang | 8+8 | 10.75 | 3.16 |
+| Qwen3-235B-A22B | vLLM | 2+2 | 64.72 | 3.49 |
+| GLM-5 | SGLang | 16+16 | 58.30 | 8.48 |
+| Kimi-K2 | SGLang | 32+32 | 53.28 | 7.23 |
+| Kimi-K2 | vLLM | 32+16 | — | 7.53 |
+
+</div>
+
+GLM-5 用 Miles P2P 每次更新省了 **49.82 秒**，GLM-4.7-9B-Flash 则是广播更快。换成 Qwen3-235B-A22B，两套方案的分片传输都比各自的广播快。
+
+**同一行的两种传输方式可以直接比，跨引擎则要看配置。** 跑 Qwen3 时，Miles 用的节点数是 vLLM 的四倍。跑 Kimi-K2 时，Miles 用了 32 个采样节点，7.23 秒包含重新量化。vLLM 用了 16 个采样节点，传的是 BF16 权重，耗时 7.53 秒。
 
 ## 社区广度
 
-vLLM 的生态更广，直接的好处是复现实验时更容易找到现成配置。比如用 [TRL](https://huggingface.co/docs/trl/en/vllm_integration) 跑 GRPO，设置 `use_vllm=True` 和 `vllm_mode="colocate"`，vLLM 就能在训练进程里采样。训练和采样共用显存，无需单独启动推理服务。
+**vLLM 的生态优势在本地工具里最明显。** 表中前七个项目都单列了 vLLM 和 Ollama，只有 OpenClaw 单列了 SGLang。比如 [OpenCode](https://opencode.ai/docs/models/) 能在默认地址自动发现 vLLM 和 Ollama。用 SGLang 也能接，只要手动填入 [OpenAI 兼容接口](https://docs.sglang.io/basic_usage/openai_api_completions.html)的地址。
 
-[vLLM](https://pypi.org/project/vllm/#history) 在 2023 年 6 月就发了 PyPI 包，比 [SGLang](https://pypi.org/project/sglang/#history) 早七个月。到 2026 年 12 月 27 日，按 GitHub Topics 页面统计，打了 [`vllm`](https://github.com/topics/vllm) 标签的公开仓库约有 **5,800** 个，打了 [`sglang`](https://github.com/topics/sglang) 的约有 **830** 个。标签是项目自己打的，只能粗略反映能搜到多少相关项目，不能用来推算有多少人在生产环境里用。
+截至 2026 年 12 月 30 日，✓ 表示链接指向的目录、文档或规则明确列出了该引擎，— 表示在这个入口没找到。最后一行是比赛规则，单独列出，不计入统计。
 
-一些工具已经同时支持两个引擎。[LLaMA-Factory](https://github.com/hiyouga/LlamaFactory/blob/6f0ec85c4aca070985c00aaf9f4984f6d84bc759/README.md) 在 2024 年 3 月接入 vLLM，一年后接入 SGLang。现在微调完模型，设 `infer_backend: sglang` 就能试推理，做评测的 [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) 也已经支持 SGLang。
+<div class="svv-ecosystem">
+
+| 项目与核对入口 | SGLang | vLLM | Ollama |
+| --- | :---: | :---: | :---: |
+| [Open WebUI · 本地服务](https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/) | — | ✓ | ✓ |
+| [LiteLLM · 服务商目录](https://docs.litellm.ai/docs/providers/) | — | ✓ | ✓ |
+| [OpenCode · 本地自动发现](https://opencode.ai/docs/models/) | — | ✓ | ✓ |
+| [OpenClaw · 本地模型](https://docs.openclaw.ai/concepts/model-providers/custom-providers) | ✓ | ✓ | ✓ |
+| [Dify · 插件市场](https://marketplace.dify.ai/search/all?q=sglang) | — | [✓](https://marketplace.dify.ai/plugin/yangyaofei/vllm) | [✓](https://marketplace.dify.ai/plugin/langgenius/ollama) |
+| [LangChain · Python 对话模型](https://docs.langchain.com/oss/python/integrations/chat) | — | ✓ | ✓ |
+| [Promptfoo · 评测入口](https://www.promptfoo.dev/docs/providers/) | — | ✓ | ✓ |
+| [ms-swift · 推理后端](https://swift.readthedocs.io/en/v4.6/Instruction/Inference-and-deployment.html) | ✓ | ✓ | — |
+| [Hugging Face · 本地运行](https://huggingface.co/docs/hub/en/local-apps) | ✓ | ✓ | ✓ |
+| [ModelScope · 创空间部署](https://www.modelscope.cn/posts/440425) | ✓ | ✓ | — |
+| [腾讯 Hy4.1-Flash · 部署说明](https://github.com/Tencent-Hunyuan/Hy4.1-flash/blob/189a3d0caeb93841d0886973ec85d5ef7faedb46/README.md) | ✓ | ✓ | — |
+| [NVIDIA Dynamo · 推理引擎](https://docs.nvidia.com/dynamo/latest/knowledge-base/modular-components/backends/choose-an-engine) | ✓ | ✓ | — |
+| [Datawhale · 黑客松规则](https://zero-to-sglang.datawhale.cc/ch/hackathon/rules.html) | ✓ | — | — |
+
+</div>
+
+从 ms-swift 到 NVIDIA Dynamo，**五个推理和部署入口都列出了 SGLang 和 vLLM**。合计这 12 个样本，vLLM 出现了 12 次，Ollama 8 次，SGLang 6 次。这个统计只反映所选入口的覆盖情况。
 
 本地复现实验，项目已经给了能跑的 vLLM 配置，沿用它最省事。**做推理系统优化和大规模 MoE 后训练，我会明确选 SGLang。**

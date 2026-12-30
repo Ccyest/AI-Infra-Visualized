@@ -16,6 +16,7 @@
   color-scheme: light;
   --grid: #e3e3e8;
   --axis: #d2d2d7;
+  --article-link: #075fc5;
   --accent: #0071e3;
   --accent-hover: #0077ed;
   /* accent 底色上的文字色:暗色模式的浅蓝 accent 配白字不达 WCAG AA,需换深色 */
@@ -54,6 +55,7 @@
     --grid: #2c2c2e;
     --axis: #424245;
 
+    --article-link: #65b4ff;
     --accent: #2997ff;
     --accent-hover: #40a9ff;
     --accent-ink: #00224d;
@@ -81,6 +83,7 @@
   --grid: #2c2c2e;
   --axis: #424245;
 
+  --article-link: #65b4ff;
   --accent: #2997ff;
   --accent-hover: #40a9ff;
   --accent-ink: #00224d;
@@ -1036,9 +1039,18 @@ main {
   padding-inline-start: 1.55em;
 }
 
-.prose a {
+:is(.prose, .references, .lesson-credit) a[href] {
+  color: var(--article-link);
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+:is(.prose, .references, .lesson-credit) a[href]:is(:hover, :focus-visible) {
+  text-decoration-thickness: 2px;
+}
+
+.prose a[href] :is(strong, b, code) {
+  color: inherit;
 }
 
 .prose :not(pre) > code {
@@ -1124,8 +1136,6 @@ main {
   overflow-wrap: anywhere;
 }
 
-.references a,
-.lesson-credit a,
 .lesson-nav a {
   text-decoration: underline;
   text-underline-offset: 3px;

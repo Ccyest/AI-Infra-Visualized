@@ -255,7 +255,31 @@
   font-variant-numeric: tabular-nums;
 }
 
+.prose > :is(.svv-weight-sync, .svv-ecosystem) {
+  width: min(100%, 744px);
+  margin-inline: auto;
+}
+
+.prose :is(.svv-weight-sync, .svv-ecosystem) table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.svv-ecosystem tbody tr:is(:nth-child(8), :last-child) {
+  border-top: 2px solid var(--axis);
+}
+
 @media (max-width: 690px) {
+  .prose :is(.svv-weight-sync, .svv-ecosystem) :is(th, td) {
+    padding: 0.45rem 0.24rem;
+    font-size: clamp(0.72rem, 3.4vw, 0.84rem);
+    line-height: 1.4;
+  }
+
+  :is(.svv-weight-sync, .svv-ecosystem) tr > :not(:first-child) {
+    white-space: nowrap;
+  }
+
   .svv-heatmap ~ table :is(th, td) {
     padding: 0.4rem 0.3rem;
     font-size: clamp(0.72rem, 3.4vw, 0.84rem);

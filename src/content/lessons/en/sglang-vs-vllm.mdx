@@ -101,7 +101,7 @@ Shared state also comes with a cost. During speculative decoding, the forward pa
 
 On December 30, 2026, I ran SGLang + Miles and vLLM + [TRL](https://huggingface.co/docs/trl/v1.21.0/en/grpo_trainer) on the same 112 [HotpotQA](https://huggingface.co/datasets/hotpotqa/hotpot_qa) questions. Qwen3-4B picked one of ten articles, read it, picked a second, then answered with citations. Each GRPO step used eight questions with four attempts each. One H200 trained the model and another sampled from it.
 
-To check all three tables, unpack the [records and scripts](../../../benchmarks/sglang-vs-vllm-agent-rl.zip) and run `python3 tables.py`. The first two use my measurements. The third uses the published Miles results.
+Unpack the [records and scripts](../../../benchmarks/sglang-vs-vllm-agent-rl.zip) and run `python3 tables.py` to rebuild the tables. The first two use my measurements. The multi-node timings come from Miles and vLLM.
 
 ### Can the trainer reproduce the sampler’s probabilities?
 
@@ -143,25 +143,55 @@ SGLang used the Triton MoE backend. I verified eight distinct expert IDs per tok
 
 After training, the traffic flows the other way. In the GLM-5 configuration below, each rollout GPU needed only 1/64 of the routed expert weights. [Miles reuses SGLang’s weight loader](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59) on the trainer to prepare each shard and [write it directly to the target GPU](https://www.lmsys.org/blog/2026-04-29-p2p-update/).
 
-[Miles profiled](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) six full models on H100 80GB clusters. **Both columns use SGLang.** Node counts are per side. GLM-5 used 16 training nodes and 16 rollout nodes. The table reports mean time per weight update across steps 3–12 with 1 GB transfer buckets. Kimi-K2’s P2P time includes requantization.
+[vLLM’s Ray Direct Transport (RDT) implementation](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer) records how each worker slices weights at startup. The trainer replays those operations so each worker can fetch just its own shards.
 
-| Model | Nodes | NCCL (s) | P2P (s) |
-| --- | ---: | ---: | ---: |
-| GLM-4.7-9B-Flash | 1 | 2.51 | 4.23 |
-| Qwen3-30B-A3B | 2 | 2.67 | 2.16 |
-| GLM-4.5-Air | 4 | 5.00 | 2.64 |
-| Qwen3-235B-A22B | 8 | 10.75 | 3.16 |
-| GLM-5 | 16 | 58.30 | 8.48 |
-| Kimi-K2 | 32 | 53.28 | 7.23 |
+[Miles](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) and [vLLM](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer) both report seconds per update on H100s. Nodes are training + rollout. Each row compares NCCL broadcast with either Miles P2P or vLLM RDT. The vLLM report gives no broadcast time for Kimi-K2.
 
-For GLM-5, P2P saved **49.82 seconds per update**. Broadcast was faster for GLM-4.7-9B-Flash. [vLLM also supports sharded transfers](https://docs.vllm.ai/en/v0.36.0/training/weight_updates/engines/sharded_rdt/). I choose SGLang + Miles for large MoE jobs because the trainer and rollout workers can share one set of sharding rules when the parallel layout changes.
+<div class="svv-weight-sync">
+
+| Model | Engine | Nodes | NCCL | Sharded |
+| --- | ---: | ---: | ---: | ---: |
+| GLM-4.7-9B-Flash | SGLang | 1+1 | 2.51 | 4.23 |
+| Qwen3-30B-A3B | SGLang | 2+2 | 2.67 | 2.16 |
+| GLM-4.5-Air | SGLang | 4+4 | 5.00 | 2.64 |
+| Qwen3-235B-A22B | SGLang | 8+8 | 10.75 | 3.16 |
+| Qwen3-235B-A22B | vLLM | 2+2 | 64.72 | 3.49 |
+| GLM-5 | SGLang | 16+16 | 58.30 | 8.48 |
+| Kimi-K2 | SGLang | 32+32 | 53.28 | 7.23 |
+| Kimi-K2 | vLLM | 32+16 | — | 7.53 |
+
+</div>
+
+On GLM-5, Miles saved **49.82 seconds per update** with P2P. Broadcast was faster for GLM-4.7-9B-Flash. On Qwen3-235B-A22B, both stacks beat their own broadcast baselines.
+
+**The numbers only support comparisons within a row.** On Qwen3, Miles used four times as many nodes as vLLM. For Kimi-K2, Miles took 7.23 seconds including requantization on 32 rollout nodes. vLLM took 7.53 seconds with BF16 on 16 rollout nodes.
 
 ## Community and tooling
 
-With vLLM’s wider ecosystem, it’s often easier to find a working configuration for a local experiment. In [TRL’s GRPO trainer](https://huggingface.co/docs/trl/en/vllm_integration), setting `use_vllm=True` and `vllm_mode="colocate"` runs vLLM inside the training process. Training and generation share GPU memory, so a local experiment needs no separate rollout server.
+**vLLM’s advantage over SGLang is clearest in local tooling.** All seven tools at the top of the table list vLLM and Ollama by name. Only OpenClaw lists SGLang. For example, [OpenCode](https://opencode.ai/docs/models/) discovers vLLM and Ollama at their default local addresses. To use SGLang, enter its [OpenAI-compatible endpoint](https://docs.sglang.io/basic_usage/openai_api_completions.html) manually.
 
-[vLLM](https://pypi.org/project/vllm/#history) first shipped on PyPI in June 2023, seven months before [SGLang](https://pypi.org/project/sglang/#history). On December 27, 2026, GitHub’s Topics pages listed about **5,800** public repositories tagged [`vllm`](https://github.com/topics/vllm) and about **830** tagged [`sglang`](https://github.com/topics/sglang). Projects choose their own tags. Those counts give a rough idea of how much example code you can find, but tell us little about active deployments.
+Checked on December 30, 2026. A ✓ means the linked directory, guide or rule explicitly names the engine for that use. A dash marks an entry without an explicit listing. The last row covers a competition rule and is excluded from the counts.
 
-Several tools now support both engines. [LLaMA-Factory](https://github.com/hiyouga/LlamaFactory/blob/6f0ec85c4aca070985c00aaf9f4984f6d84bc759/README.md) added vLLM in March 2024 and SGLang a year later. After fine-tuning, `infer_backend: sglang` enables inference with SGLang. [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) also supports SGLang for evaluation.
+<div class="svv-ecosystem">
+
+| Project and source | SGLang | vLLM | Ollama |
+| --- | :---: | :---: | :---: |
+| [Open WebUI · Local servers](https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/) | — | ✓ | ✓ |
+| [LiteLLM · Providers](https://docs.litellm.ai/docs/providers/) | — | ✓ | ✓ |
+| [OpenCode · Local discovery](https://opencode.ai/docs/models/) | — | ✓ | ✓ |
+| [OpenClaw · Local models](https://docs.openclaw.ai/concepts/model-providers/custom-providers) | ✓ | ✓ | ✓ |
+| [Dify · Marketplace](https://marketplace.dify.ai/search/all?q=sglang) | — | [✓](https://marketplace.dify.ai/plugin/yangyaofei/vllm) | [✓](https://marketplace.dify.ai/plugin/langgenius/ollama) |
+| [LangChain · Python chat models](https://docs.langchain.com/oss/python/integrations/chat) | — | ✓ | ✓ |
+| [Promptfoo · Providers](https://www.promptfoo.dev/docs/providers/) | — | ✓ | ✓ |
+| [ms-swift · Inference backends](https://swift.readthedocs.io/en/v4.6/Instruction/Inference-and-deployment.html) | ✓ | ✓ | — |
+| [Hugging Face · Local apps](https://huggingface.co/docs/hub/en/local-apps) | ✓ | ✓ | ✓ |
+| [ModelScope · Studio deployment](https://www.modelscope.cn/posts/440425) | ✓ | ✓ | — |
+| [Tencent Hy4.1-Flash · Deployment](https://github.com/Tencent-Hunyuan/Hy4.1-flash/blob/189a3d0caeb93841d0886973ec85d5ef7faedb46/README.md) | ✓ | ✓ | — |
+| [NVIDIA Dynamo · Engines](https://docs.nvidia.com/dynamo/latest/knowledge-base/modular-components/backends/choose-an-engine) | ✓ | ✓ | — |
+| [Datawhale · Hackathon rules](https://zero-to-sglang.datawhale.cc/ch/hackathon/rules.html) | ✓ | — | — |
+
+</div>
+
+From ms-swift through NVIDIA Dynamo, **all five inference and deployment guides list both SGLang and vLLM**. Across the 12 entries, vLLM appears in 12, Ollama in 8 and SGLang in 6. These counts describe the sample only.
 
 For a local experiment with a working vLLM configuration, keeping it saves setup work. **For inference system optimization and large-scale MoE reinforcement learning, I’d choose SGLang.**
