@@ -83,19 +83,25 @@ On 32 GB300s at 950 concurrent requests, P95 TTFT was 5.29 s for SGLang and 8.87
 
 ## How the architecture affects development
 
-Suppose two requests share a LoRA adapter. A uses a `lora_scale` of 0.5 and B uses 1. When A finishes, B moves from the second row of the batch to the first. How does the forward pass get the right scale for B?
+**SGLang organizes its scheduler around the life of a batch. vLLM V1 puts an explicit interface between scheduling and execution.** In SGLang, a scheduler and its worker operate on the same batch within each rank. In vLLM’s multiprocess setup, workers maintain their own state and execute the plan sent by EngineCore.
 
-Follow the existing adapter ID. In SGLang 0.5.20, [the scheduler’s batch holds the request objects](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/schedule_batch.py#L2258-L2264). The scheduler [passes that batch](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L4317-L4323) to a worker in the same process. The worker [builds a ForwardBatch](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/tp_worker.py#L603-L613) and [reads the adapter IDs](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/model_executor/forward_batch_info.py#L849-L861) in one line.
+<div class="svv-architecture">
 
-`lora_ids = [req.lora_id for req in batch.reqs]`
+| Stage | SGLang 0.5.20 | vLLM V1 0.29.0 |
+| --- | --- | --- |
+| Batching | [Merge requests that finish prefill](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L3613-L3639) into the running decode batch | [Assign a token budget](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L503-L513) per request across prefill and decode |
+| Forward | The local worker [builds inputs from the batch](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/tp_worker.py#L603-L613) | Workers keep request state and apply [updates from EngineCore](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/output.py#L219-L234) |
+| KV load | The decode scheduler tracks [allocation and transfers in separate queues](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1-L19) | The [KV Connector](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L4-L41) lets the scheduler plan transfers and workers move data |
 
-Read `req.lora_scale` from the same list and B’s scale moves to the first row along with its adapter ID. SGLang [used to copy these IDs into an intermediate object](https://github.com/sgl-project/sglang/blob/b3803164cb422bbcbd2bf8db03149c0207120bc5/python/sglang/srt/managers/schedule_batch.py#L2555-L2585). [PR #25516](https://github.com/sgl-project/sglang/pull/25516) removed `ModelWorkerBatch`, so new fields can go straight from the request into the forward pass.
+</div>
 
-In vLLM 0.29.0, EngineCore and the GPU workers run in separate processes under the multiprocessing executor. The first time a request runs, [the scheduler sends its LoRA information in `NewRequestData`](https://docs.vllm.ai/en/v0.29.0/api/vllm/v1/core/sched/scheduler/). Each [worker saves it under the request ID](https://docs.vllm.ai/en/v0.29.0/api/vllm/v1/worker/gpu_model_runner/). Later steps send just the changes, so the adapter information crosses the process boundary once.
+All 13 benchmark pairs above ran prefill and decode on separate GPUs. Suppose a long prompt has just finished prefill. Its KV cache will fit on the decode GPU, but only just. If the transfer takes the last free blocks, where will the GPU write the next token for the requests already running?
 
-In vLLM, the scale can travel with the adapter ID. The worker needs to keep it until the request finishes. **For changes that span scheduling and model execution, I prefer SGLang. Once the scheduler has a field on the request, I can use it in the forward pass without changing a worker message or maintaining another copy.** Both engines still need to apply the scale in the kernel and keep KV entries for different scales separate.
+SGLang [reserves space for requests that are running, waiting or receiving KV](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1632-L1645) and [holds off on new transfers](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1302-L1325) if the remaining space is too small. In vLLM, EngineCore [allocates the destination blocks](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L1069-L1090). The worker loads the KV and [reports completion](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2863-L2874) before the request becomes eligible to run.
 
-Shared state also comes with a cost. During speculative decoding, the forward pass can temporarily change token IDs and sequence lengths. SGLang [saves and restores those fields](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L4201-L4225) so the next scheduling decision sees the right values.
+Now suppose we want to limit new transfers when too many bytes are still in flight. Both engines need the transport to expose that count. **In SGLang, the [decode scheduler](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2535-L2565) can query the [local receivers](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2299-L2310) directly.** The TP ranks need to agree on the result. In vLLM, the worker side of the connector has to send the new measurement back to EngineCore, which makes a single decision for the group.
+
+**I prefer SGLang when tuning scheduling, memory allocation and data movement together.** If the goal is to replace the transport and leave scheduling alone, vLLM can [load a connector from an external Python package](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/factory.py#L102-L114). A team can ship that connector independently. SGLang also supports multiple transports, with [Mooncake and NIXL registered in the engine](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L635-L698).
 
 ## Training and inference
 
@@ -168,30 +174,30 @@ On GLM-5, Miles saved **49.82 seconds per update** with P2P. Broadcast was faste
 
 ## Community and tooling
 
-**vLLM’s advantage over SGLang is clearest in local tooling.** All seven tools at the top of the table list vLLM and Ollama by name. Only OpenClaw lists SGLang. For example, [OpenCode](https://opencode.ai/docs/models/) discovers vLLM and Ollama at their default local addresses. To use SGLang, enter its [OpenAI-compatible endpoint](https://docs.sglang.io/basic_usage/openai_api_completions.html) manually.
+**vLLM has an advantage in local tooling.** All seven tools at the top of the table list vLLM by name. Only OpenClaw lists SGLang. For example, [OpenCode](https://opencode.ai/docs/models/) discovers vLLM at its default local address. To use SGLang, enter its [OpenAI-compatible endpoint](https://docs.sglang.io/basic_usage/openai_api_completions.html) manually.
 
 Checked on December 30, 2026. A ✓ means the linked directory, guide or rule explicitly names the engine for that use. A dash marks an entry without an explicit listing. The last row covers a competition rule and is excluded from the counts.
 
 <div class="svv-ecosystem">
 
-| Project and source | SGLang | vLLM | Ollama |
-| --- | :---: | :---: | :---: |
-| [Open WebUI · Local servers](https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/) | — | ✓ | ✓ |
-| [LiteLLM · Providers](https://docs.litellm.ai/docs/providers/) | — | ✓ | ✓ |
-| [OpenCode · Local discovery](https://opencode.ai/docs/models/) | — | ✓ | ✓ |
-| [OpenClaw · Local models](https://docs.openclaw.ai/concepts/model-providers/custom-providers) | ✓ | ✓ | ✓ |
-| [Dify · Marketplace](https://marketplace.dify.ai/search/all?q=sglang) | — | [✓](https://marketplace.dify.ai/plugin/yangyaofei/vllm) | [✓](https://marketplace.dify.ai/plugin/langgenius/ollama) |
-| [LangChain · Python chat models](https://docs.langchain.com/oss/python/integrations/chat) | — | ✓ | ✓ |
-| [Promptfoo · Providers](https://www.promptfoo.dev/docs/providers/) | — | ✓ | ✓ |
-| [ms-swift · Inference backends](https://swift.readthedocs.io/en/v4.6/Instruction/Inference-and-deployment.html) | ✓ | ✓ | — |
-| [Hugging Face · Local apps](https://huggingface.co/docs/hub/en/local-apps) | ✓ | ✓ | ✓ |
-| [ModelScope · Studio deployment](https://www.modelscope.cn/posts/440425) | ✓ | ✓ | — |
-| [Tencent Hy4.1-Flash · Deployment](https://github.com/Tencent-Hunyuan/Hy4.1-flash/blob/189a3d0caeb93841d0886973ec85d5ef7faedb46/README.md) | ✓ | ✓ | — |
-| [NVIDIA Dynamo · Engines](https://docs.nvidia.com/dynamo/latest/knowledge-base/modular-components/backends/choose-an-engine) | ✓ | ✓ | — |
-| [Datawhale · Hackathon rules](https://zero-to-sglang.datawhale.cc/ch/hackathon/rules.html) | ✓ | — | — |
+| Project and source | SGLang | vLLM |
+| --- | :---: | :---: |
+| [Open WebUI · Local servers](https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/) | — | ✓ |
+| [LiteLLM · Providers](https://docs.litellm.ai/docs/providers/) | — | ✓ |
+| [OpenCode · Local discovery](https://opencode.ai/docs/models/) | — | ✓ |
+| [OpenClaw · Local models](https://docs.openclaw.ai/concepts/model-providers/custom-providers) | ✓ | ✓ |
+| [Dify · Marketplace](https://marketplace.dify.ai/search/all?q=sglang) | — | [✓](https://marketplace.dify.ai/plugin/yangyaofei/vllm) |
+| [LangChain · Python chat models](https://docs.langchain.com/oss/python/integrations/chat) | — | ✓ |
+| [Promptfoo · Providers](https://www.promptfoo.dev/docs/providers/) | — | ✓ |
+| [ms-swift · Inference backends](https://swift.readthedocs.io/en/v4.6/Instruction/Inference-and-deployment.html) | ✓ | ✓ |
+| [Hugging Face · Local apps](https://huggingface.co/docs/hub/en/local-apps) | ✓ | ✓ |
+| [ModelScope · Studio deployment](https://www.modelscope.cn/posts/440425) | ✓ | ✓ |
+| [Tencent Hy4.1-Flash · Deployment](https://github.com/Tencent-Hunyuan/Hy4.1-flash/blob/189a3d0caeb93841d0886973ec85d5ef7faedb46/README.md) | ✓ | ✓ |
+| [NVIDIA Dynamo · Engines](https://docs.nvidia.com/dynamo/latest/knowledge-base/modular-components/backends/choose-an-engine) | ✓ | ✓ |
+| [Datawhale · Hackathon rules](https://zero-to-sglang.datawhale.cc/ch/hackathon/rules.html) | ✓ | — |
 
 </div>
 
-From ms-swift through NVIDIA Dynamo, **all five inference and deployment guides list both SGLang and vLLM**. Across the 12 entries, vLLM appears in 12, Ollama in 8 and SGLang in 6. These counts describe the sample only.
+From ms-swift through NVIDIA Dynamo, **all five inference and deployment guides list both engines**. Across these 12 entries, vLLM appears in all 12 and SGLang in 6.
 
 For a local experiment with a working vLLM configuration, keeping it saves setup work. **For inference system optimization and large-scale MoE reinforcement learning, I’d choose SGLang.**

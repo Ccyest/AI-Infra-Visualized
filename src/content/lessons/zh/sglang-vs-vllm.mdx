@@ -81,19 +81,25 @@ DeepSeek-V4.1-Flash 的 4 组里，SGLang 的三项指标都更好。MiniMax-M3.
 
 ## 从代码架构看二次开发
 
-假设同一个 batch 里有两个请求，用同一套 LoRA 权重。A 想把 LoRA 的作用减半，B 保持原样。给请求加个系数 `lora_scale`，A 填 0.5，B 填 1。下一轮 A 结束，B 从第二行移到第一行，怎么保证前向计算拿到的系数也跟着换？
+**SGLang 围绕 batch 组织代码，vLLM V1 把调度和执行拆成两层。** 在 SGLang 里，一个 rank 的调度器和 Worker 共用同一个 batch。vLLM 用多进程执行时，EngineCore 每轮下发计划，Worker 各自维护执行所需的状态。这个区别决定了做系统优化时，哪些信息可以直接用，哪些得跨进程传。
 
-先看两边怎么传 LoRA 编号。SGLang 0.5.20 的 [ScheduleBatch 里存着请求对象](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/schedule_batch.py#L2258-L2264)。调度器把它[直接传给同进程的 Worker](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L4317-L4323)，Worker 用它构造 [ForwardBatch](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/tp_worker.py#L603-L613)。[取出这一批请求的 LoRA 编号](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/model_executor/forward_batch_info.py#L849-L861)只要一行。
+<div class="svv-architecture">
 
-`lora_ids = [req.lora_id for req in batch.reqs]`
+| 分工 | SGLang 0.5.20 | vLLM V1 0.29.0 |
+| --- | --- | --- |
+| 调度 | 按阶段组批，完成 prefill 的请求[并入正在跑的 decode batch](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L3613-L3639) | 按请求[分配本轮计算的 token 数](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L503-L513)，prefill 和 decode 共用一套预算 |
+| 模型执行 | 同进程的 Worker [直接用这个 batch 准备前向输入](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/tp_worker.py#L603-L613) | Worker 在本地保留请求状态，后续只收 [EngineCore 发来的增量](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/output.py#L219-L234) |
+| 跨机传 KV | decode 端调度器分别管理[预分配队列和传输队列](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1-L19) | [KV Connector](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L4-L41) 分两端，调度端安排传输，Worker 端搬数据 |
 
-在旁边按同样的顺序读 `req.lora_scale`，B 的编号和系数就一起排到了第一行。SGLang 以前也要把编号[抄进一个中间对象](https://github.com/sgl-project/sglang/blob/b3803164cb422bbcbd2bf8db03149c0207120bc5/python/sglang/srt/managers/schedule_batch.py#L2555-L2585)。[PR #25516](https://github.com/sgl-project/sglang/pull/25516) 删掉了这一层 `ModelWorkerBatch`，前向可以直接读调度器手里的请求。
+</div>
 
-vLLM 0.29.0 用多进程执行时，EngineCore 和 GPU Worker 各自保存请求状态。请求第一次上卡，[调度器把 LoRA 信息放进 `NewRequestData`](https://docs.vllm.ai/en/v0.29.0/api/vllm/v1/core/sched/scheduler/) 发给 Worker。[Worker 按请求 ID 存下来](https://docs.vllm.ai/en/v0.29.0/api/vllm/v1/worker/gpu_model_runner/)，后面每步只传变化的部分，固定的 LoRA 信息传一次就够了。
+前面 13 组跑分都把 prefill 和 decode 分开部署了。假设一个长请求刚做完 prefill，decode 卡上的空闲显存刚好能装下它的 KV。如果全部用来接收这批 KV，正在生成的请求就没地方写下一个 token 的 KV 了。
 
-在 vLLM 里，这个系数可以跟 LoRA 编号一起发，Worker 收到后要保留它，直到请求结束。**改动经常横跨调度和模型前向时，我会选 SGLang。只要字段已经在调度器的请求对象里，传给 Worker 这一步就不用再改消息格式，也不用在两边维护同一份状态。** 让计算用上这个系数、避免不同系数的请求误用同一份 KV，两边都得做。
+SGLang 会先给[正在生成、排队和传输中的请求](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1632-L1645)预留空间，剩下的空间不够就[暂缓接收](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1302-L1325)。vLLM 也要先由 EngineCore [分配接收 KV 的空间](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L1069-L1090)，Worker 搬完数据并[上报完成](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2863-L2874)后，请求才能重新参与调度。
 
-共享对象也有代价。投机解码时，前向过程会临时改写 batch 里的 token ID 和序列长度。为了让调度器下一轮读到正确的值，SGLang 要[保存和恢复这些字段](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L4201-L4225)。
+假设要给传输中的 KV 限流，剩余字节数超过上限时暂停接收新请求。两边的传输后端都得提供这个数字。**SGLang 的 [decode 调度器](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2535-L2565)可以直接查询[本地接收端](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2299-L2310)，再由各个 rank 汇总结果。** vLLM 则要让 Worker 通过 Connector 把这个新指标传回 EngineCore，由它统一决定。
+
+**要把调度、显存分配和数据传输放在一起优化，我会选 SGLang。** 如果只换传输库，vLLM 的接口就很方便。团队可以把 Connector 做成[独立的 Python 包](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/factory.py#L102-L114)，通过配置加载，无需改引擎源码。SGLang 也能换传输后端，Mooncake 和 NIXL 等后端在[引擎内注册](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L635-L698)。
 
 ## 训推生态
 
@@ -166,30 +172,30 @@ GLM-5 用 Miles P2P 每次更新省了 **49.82 秒**，GLM-4.7-9B-Flash 则是�
 
 ## 社区广度
 
-**vLLM 的生态优势在本地工具里最明显。** 表中前七个项目都单列了 vLLM 和 Ollama，只有 OpenClaw 单列了 SGLang。比如 [OpenCode](https://opencode.ai/docs/models/) 能在默认地址自动发现 vLLM 和 Ollama。用 SGLang 也能接，只要手动填入 [OpenAI 兼容接口](https://docs.sglang.io/basic_usage/openai_api_completions.html)的地址。
+**vLLM 的生态优势在本地工具里最明显。** 表中前七个项目都单列了 vLLM，只有 OpenClaw 单列了 SGLang。比如 [OpenCode](https://opencode.ai/docs/models/) 能在默认地址自动发现 vLLM。接入 SGLang 时，手动填入 [OpenAI 兼容接口](https://docs.sglang.io/basic_usage/openai_api_completions.html)的地址即可。
 
 截至 2026 年 12 月 30 日，✓ 表示链接指向的目录、文档或规则明确列出了该引擎，— 表示在这个入口没找到。最后一行是比赛规则，单独列出，不计入统计。
 
 <div class="svv-ecosystem">
 
-| 项目与核对入口 | SGLang | vLLM | Ollama |
-| --- | :---: | :---: | :---: |
-| [Open WebUI · 本地服务](https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/) | — | ✓ | ✓ |
-| [LiteLLM · 服务商目录](https://docs.litellm.ai/docs/providers/) | — | ✓ | ✓ |
-| [OpenCode · 本地自动发现](https://opencode.ai/docs/models/) | — | ✓ | ✓ |
-| [OpenClaw · 本地模型](https://docs.openclaw.ai/concepts/model-providers/custom-providers) | ✓ | ✓ | ✓ |
-| [Dify · 插件市场](https://marketplace.dify.ai/search/all?q=sglang) | — | [✓](https://marketplace.dify.ai/plugin/yangyaofei/vllm) | [✓](https://marketplace.dify.ai/plugin/langgenius/ollama) |
-| [LangChain · Python 对话模型](https://docs.langchain.com/oss/python/integrations/chat) | — | ✓ | ✓ |
-| [Promptfoo · 评测入口](https://www.promptfoo.dev/docs/providers/) | — | ✓ | ✓ |
-| [ms-swift · 推理后端](https://swift.readthedocs.io/en/v4.6/Instruction/Inference-and-deployment.html) | ✓ | ✓ | — |
-| [Hugging Face · 本地运行](https://huggingface.co/docs/hub/en/local-apps) | ✓ | ✓ | ✓ |
-| [ModelScope · 创空间部署](https://www.modelscope.cn/posts/440425) | ✓ | ✓ | — |
-| [腾讯 Hy4.1-Flash · 部署说明](https://github.com/Tencent-Hunyuan/Hy4.1-flash/blob/189a3d0caeb93841d0886973ec85d5ef7faedb46/README.md) | ✓ | ✓ | — |
-| [NVIDIA Dynamo · 推理引擎](https://docs.nvidia.com/dynamo/latest/knowledge-base/modular-components/backends/choose-an-engine) | ✓ | ✓ | — |
-| [Datawhale · 黑客松规则](https://zero-to-sglang.datawhale.cc/ch/hackathon/rules.html) | ✓ | — | — |
+| 项目与核对入口 | SGLang | vLLM |
+| --- | :---: | :---: |
+| [Open WebUI · 本地服务](https://docs.openwebui.com/getting-started/quick-start/connect-a-provider/) | — | ✓ |
+| [LiteLLM · 服务商目录](https://docs.litellm.ai/docs/providers/) | — | ✓ |
+| [OpenCode · 本地自动发现](https://opencode.ai/docs/models/) | — | ✓ |
+| [OpenClaw · 本地模型](https://docs.openclaw.ai/concepts/model-providers/custom-providers) | ✓ | ✓ |
+| [Dify · 插件市场](https://marketplace.dify.ai/search/all?q=sglang) | — | [✓](https://marketplace.dify.ai/plugin/yangyaofei/vllm) |
+| [LangChain · Python 对话模型](https://docs.langchain.com/oss/python/integrations/chat) | — | ✓ |
+| [Promptfoo · 评测入口](https://www.promptfoo.dev/docs/providers/) | — | ✓ |
+| [ms-swift · 推理后端](https://swift.readthedocs.io/en/v4.6/Instruction/Inference-and-deployment.html) | ✓ | ✓ |
+| [Hugging Face · 本地运行](https://huggingface.co/docs/hub/en/local-apps) | ✓ | ✓ |
+| [ModelScope · 创空间部署](https://www.modelscope.cn/posts/440425) | ✓ | ✓ |
+| [腾讯 Hy4.1-Flash · 部署说明](https://github.com/Tencent-Hunyuan/Hy4.1-flash/blob/189a3d0caeb93841d0886973ec85d5ef7faedb46/README.md) | ✓ | ✓ |
+| [NVIDIA Dynamo · 推理引擎](https://docs.nvidia.com/dynamo/latest/knowledge-base/modular-components/backends/choose-an-engine) | ✓ | ✓ |
+| [Datawhale · 黑客松规则](https://zero-to-sglang.datawhale.cc/ch/hackathon/rules.html) | ✓ | — |
 
 </div>
 
-从 ms-swift 到 NVIDIA Dynamo，**五个推理和部署入口都列出了 SGLang 和 vLLM**。合计这 12 个样本，vLLM 出现了 12 次，Ollama 8 次，SGLang 6 次。这个统计只反映所选入口的覆盖情况。
+从 ms-swift 到 NVIDIA Dynamo，**五个推理和部署入口都列出了两个引擎**。合计这 12 个样本，vLLM 出现了 12 次，SGLang 6 次。
 
 本地复现实验，项目已经给了能跑的 vLLM 配置，沿用它最省事。**做推理系统优化和大规模 MoE 后训练，我会明确选 SGLang。**
