@@ -83,7 +83,12 @@ DeepSeek-V4.1-Flash 的 4 组里，SGLang 的三项指标都更好。MiniMax-M3.
 
 **SGLang 围绕 batch 组织代码，vLLM V1 把调度和执行拆成两层。** 在 SGLang 里，一个 rank 的调度器和 Worker 共用同一个 batch。vLLM 用多进程执行时，EngineCore 每轮下发计划，Worker 各自维护执行所需的状态。这个区别决定了做系统优化时，哪些信息可以直接用，哪些得跨进程传。
 
-<div class="svv-architecture">
+import ModuleMap from "../../../viz/sglang-vs-vllm/ModuleMap";
+
+<ModuleMap client:visible />
+
+<details class="svv-architecture">
+<summary>模块分工与源码对照</summary>
 
 | 分工 | SGLang 0.5.20 | vLLM V1 0.29.0 |
 | --- | --- | --- |
@@ -91,7 +96,7 @@ DeepSeek-V4.1-Flash 的 4 组里，SGLang 的三项指标都更好。MiniMax-M3.
 | 模型执行 | 同进程的 Worker [直接用这个 batch 准备前向输入](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/tp_worker.py#L603-L613) | Worker 在本地保留请求状态，后续只收 [EngineCore 发来的增量](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/output.py#L219-L234) |
 | 跨机传 KV | decode 端调度器分别管理[预分配队列和传输队列](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1-L19) | [KV Connector](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L4-L41) 分两端，调度端安排传输，Worker 端搬数据 |
 
-</div>
+</details>
 
 前面 13 组跑分都把 prefill 和 decode 分开部署了。假设一个长请求刚做完 prefill，decode 卡上的空闲显存刚好能装下它的 KV。如果全部用来接收这批 KV，正在生成的请求就没地方写下一个 token 的 KV 了。
 

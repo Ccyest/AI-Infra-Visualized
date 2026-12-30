@@ -47,3 +47,40 @@ export const FLOW = {
     en: "vLLM V1’s AsyncLLM sends the request to EngineCore, which schedules it once and sends the result to both GPU workers.",
   },
 } satisfies Record<string, Localized>;
+
+export const MODULES = {
+  title: { zh: "模块调用关系", en: "Module calls" },
+  forward: { zh: "模型前向", en: "Forward pass" },
+  transfer: { zh: "跨机 KV", en: "Remote KV" },
+  local: { zh: "进程内调用", en: "In process" },
+  remote: { zh: "跨进程消息", en: "Across processes" },
+  kv: { zh: "KV 数据", en: "KV data" },
+  rank: { zh: "TP rank 进程", en: "TP rank process" },
+  core: { zh: "EngineCore 进程", en: "EngineCore process" },
+  worker: { zh: "GPU Worker 进程", en: "GPU worker process" },
+  prefill: { zh: "Prefill 卡", en: "Prefill GPU" },
+  allocate: { zh: "预分配队列", en: "Prealloc queue" },
+  pending: { zh: "传输队列", en: "Transfer queue" },
+  receiver: { zh: "KV 接收端", en: "KV receiver" },
+  done: { zh: "已就绪", en: "Ready" },
+  plan: { zh: "传输计划", en: "Transfer plan" },
+  source: { zh: "源码", en: "Source code" },
+  detail: { zh: "模块分工与源码对照", en: "Module comparison and sources" },
+  oneRank: { zh: "以一个 TP rank 为例", en: "One TP rank shown" },
+  sglForward: {
+    zh: "Scheduler 调用调度策略，把 ScheduleBatch 传给同进程的 TpModelWorker。它构造 ForwardBatch，再调用 ModelRunner。",
+    en: "The scheduler checks the scheduling policy and passes a ScheduleBatch to TpModelWorker. The worker builds a ForwardBatch and calls ModelRunner in the same process.",
+  },
+  vlForward: {
+    zh: "EngineCore 调用 Scheduler，再把计划交给 MultiprocExecutor。它通过 RPC 下发到 Worker 进程，由 Worker 调用 GPUModelRunner。",
+    en: "EngineCore calls the scheduler and passes its plan to MultiprocExecutor. It sends the plan over RPC to a worker, which calls GPUModelRunner.",
+  },
+  sglTransfer: {
+    zh: "decode 调度器先预分配 KV 空间，再通过传输队列查询本地接收端。各 rank 一起确认是否就绪。",
+    en: "The decode scheduler preallocates KV space, then polls local receivers through the transfer queue. The ranks agree on readiness.",
+  },
+  vlTransfer: {
+    zh: "Scheduler 分配 KV 块，调度端的 Connector 安排传输。Worker 端的 Connector 接收 KV 并向 EngineCore 回报完成状态。",
+    en: "The scheduler allocates blocks and uses the scheduler connector to plan a transfer. The worker connector receives KV and reports completion to EngineCore.",
+  },
+} satisfies Record<string, Localized>;

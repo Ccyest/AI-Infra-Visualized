@@ -85,7 +85,12 @@ On 32 GB300s at 950 concurrent requests, P95 TTFT was 5.29 s for SGLang and 8.87
 
 **SGLang organizes its scheduler around the life of a batch. vLLM V1 puts an explicit interface between scheduling and execution.** In SGLang, a scheduler and its worker operate on the same batch within each rank. In vLLM’s multiprocess setup, workers maintain their own state and execute the plan sent by EngineCore.
 
-<div class="svv-architecture">
+import ModuleMap from "../../../viz/sglang-vs-vllm/ModuleMap";
+
+<ModuleMap client:visible lang="en" />
+
+<details class="svv-architecture">
+<summary>Module comparison and sources</summary>
 
 | Stage | SGLang 0.5.20 | vLLM V1 0.29.0 |
 | --- | --- | --- |
@@ -93,7 +98,7 @@ On 32 GB300s at 950 concurrent requests, P95 TTFT was 5.29 s for SGLang and 8.87
 | Forward | The local worker [builds inputs from the batch](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/tp_worker.py#L603-L613) | Workers keep request state and apply [updates from EngineCore](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/output.py#L219-L234) |
 | KV load | The decode scheduler tracks [allocation and transfers in separate queues](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1-L19) | The [KV Connector](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L4-L41) lets the scheduler plan transfers and workers move data |
 
-</div>
+</details>
 
 All 13 benchmark pairs above ran prefill and decode on separate GPUs. Suppose a long prompt has just finished prefill. Its KV cache will fit on the decode GPU, but only just. If the transfer takes the last free blocks, where will the GPU write the next token for the requests already running?
 
