@@ -39,23 +39,29 @@ SGLang and vLLM differ in ways large and small. Let’s start with a simple exam
 
 The trade-off is that **all eight ranks must pick the same requests in the same order**. Suppose one rank times out waiting for a KV prefetch while the others are still waiting. With the timeout policy enabled, SGLang’s Unified Radix Cache [combines the timeout decisions across ranks](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/mem_cache/unified_radix_cache.py#L3021-L3049). If one rank times out, the whole group stops waiting for that prefetch.
 
-Does scheduling the same batch twice make the user wait longer for the next token? I [tested both engines](../../../benchmarks/sglang-vs-vllm-tp2.json) on the same two H200s with Qwen3-8B (BF16, TP = 2). I sent one request at a time, with 1,024 input tokens and 128 output tokens. SGLang made 128 scheduling decisions on each rank. In vLLM, EngineCore made 128 decisions for the entire group.
+I [tested both engines](../../../benchmarks/sglang-vs-vllm-tp2.json) on the same two H200s with Qwen3-8B (BF16, TP = 2), one request at a time. Each request had 1,024 input and 128 output tokens. Both tables show median time per output token (TPOT) after the first token. Lower is better.
 
-To simulate a more expensive policy, I had each scheduler thread do extra CPU work after choosing a batch. The server had 12 CPU cores. I measured the average time per output token (TPOT) after the first token. The table shows the median across nine requests per setting.
+**SGLang’s TPOT was 7.4% to 9.1% lower than vLLM’s** across three CPU allocations, with six requests per setting.
+
+| CPU cores | SGLang TPOT | vLLM TPOT |
+| --- | ---: | ---: |
+| 12 | **3.424 ms** | 3.726 ms |
+| 4 | **3.450 ms** | 3.727 ms |
+| 2 | **3.904 ms** | 4.295 ms |
+
+SGLang hands off each batch within the same process. The median time from picking a batch to calling `run_batch` stayed near 6 μs. Cutting the CPU allocation from 12 cores to two widened the gap between the ranks’ scheduling decisions from 16.5 to 292 μs.
+
+In vLLM, the median time from the start of dispatch until both workers received the plan rose from 70 μs to 1.94 ms. That includes time spent waiting for a CPU core.
+
+I then fixed the server at 12 cores and added CPU work to each scheduling call to simulate a more expensive policy (nine requests per setting). **At 4 ms of extra work per call, vLLM had lower TPOT.**
 
 | Extra CPU time per call | SGLang TPOT | vLLM TPOT |
 | --- | ---: | ---: |
-| 0 ms | 3.423 ms | 3.727 ms |
-| 0.5 ms | 3.423 ms | 3.723 ms |
-| 4 ms | 6.028 ms | 4.456 ms |
+| 0 ms | **3.423 ms** | 3.727 ms |
+| 0.5 ms | **3.423 ms** | 3.723 ms |
+| 4 ms | 6.028 ms | **4.456 ms** |
 
-Adding 0.5 ms per call cost SGLang about 1 ms of CPU time per step across both ranks and vLLM about 0.5 ms. **TPOT barely changed in either engine.** The two ranks can schedule in parallel while the GPU runs the previous batch. At 4 ms of extra work per call, TPOT rose by 2.61 ms in SGLang and 0.73 ms in vLLM.
-
-I then removed the extra work and cut the server’s CPU allocation from 12 cores to two, testing six requests per setting. In vLLM, I timed each step from when EngineCore started sending the plan until both workers had read it. The median rose from **70 μs to 1.94 ms**. That includes time spent waiting for a CPU core to run each worker.
-
-SGLang hands the batch off locally. The median delay between the scheduler picking a batch and calling `run_batch` stayed around **6 μs**. What changed was how far apart the two ranks finished scheduling. The median gap grew from **16.5 μs to 292 μs**. The first rank to reach the next collective still has to wait for the other.
-
-With 12 cores and then two, median TPOT went from **3.42 to 3.90 ms in SGLang** and **3.73 to 4.29 ms in vLLM**. In vLLM, dispatch took an extra 1.87 ms, yet TPOT rose by only 0.57 ms. The GPU can keep working on one batch while EngineCore dispatches the next.
+SGLang runs the policy on both ranks in parallel. vLLM runs it once in EngineCore. An extra 0.5 ms barely affected either engine because scheduling can overlap GPU work. At 4 ms, TPOT rose by 2.61 ms in SGLang and 0.73 ms in vLLM.
 
 ### Throughput and latency on InferenceX
 
