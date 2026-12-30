@@ -1,6 +1,6 @@
 ---
-title: "SGLang vs. vLLM: What’s the difference?"
-description: "I work on SGLang, and people often ask me how it compares with vLLM. **For inference system optimization and large-scale MoE reinforcement learning, I’d choose SGLang.**"
+title: "How do LLM inference engines differ, and which one should you choose?"
+description: "As a SGLang maintainer, I’m often asked how SGLang and vLLM differ. This post is my take on the two engines. I know SGLang better, so I can’t claim to be completely objective. I’ll walk through the technical differences and link to the sources behind the numbers.\nI hope this helps answer the question. If you have any others, feel free to send me a DM or leave a comment."
 publishedDate: "2026-12-27"
 order: 14
 concepts: []
@@ -23,37 +23,61 @@ import PrefixCacheViz from "../../../viz/sglang-vs-vllm/PrefixCacheViz";
 import RlLoopViz from "../../../viz/sglang-vs-vllm/RlLoopViz";
 import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
 
-## Inference at scale
+## Understanding the architecture
 
-I look at two things when choosing an engine for inference optimization. How easy is it to change the scheduler, cache and GPU execution together? And on a cluster of dozens of GPUs, how much throughput can I get per GPU while meeting the latency target?
+Before choosing an inference engine, it helps to understand how the two architectures differ.
 
 ### How a request reaches the GPU
 
-With two-way tensor parallelism (TP = 2), both GPUs work on the same request. Each rounded box represents a process. SGLang [broadcasts the request](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler_components/request_receiver.py#L101-L109) and each scheduler builds the same batch. In vLLM V1, one EngineCore schedules the batch and sends the plan to both workers.
+SGLang and vLLM differ in ways large and small. Let’s start with a simple example. With two-way tensor parallelism (TP = 2), two GPUs work on the same request. Each rounded box in the diagram represents a process. SGLang [broadcasts the request](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler_components/request_receiver.py#L101-L109) and the two schedulers each build the same batch. In vLLM V1, one EngineCore schedules the batch and sends its plan to both workers.
 
 <RequestPathViz client:visible lang="en" />
 
-### What does the process layout change?
+**vLLM schedules the entire TP group in one place.** Even if the group grows from two GPUs to eight, EngineCore still orders the queue only once. This works well for a policy such as giving interactive requests priority over offline jobs. The policy lives in EngineCore, and all eight workers follow the same plan. Each worker keeps its request state, so subsequent steps only need incremental updates for ongoing requests.
 
-**vLLM avoids repeating the scheduling work in each GPU’s worker process. SGLang avoids sending the plan across a process boundary to the worker at every step.** That difference matters when I’m changing how the scheduler uses the KV cache.
+**SGLang runs a scheduler on each rank.** All eight ranks run the same policy after the request is broadcast. In return, the scheduler can hand each batch directly to the worker in its own process. This is useful when priorities depend on local KV cache state. As soon as a prefix is available, the scheduler can update its estimate of the work left for that request.
 
-A coding agent reads a few thousand lines of code and runs the tests. By the time it returns, the server has evicted the code’s KV from GPU memory. The engine starts fetching it from external storage while the request waits. Once it arrives, only a few dozen tokens of test output may need processing. A scheduler that favors short requests could keep pushing this one to the back if it only checks the cache at the front of the queue. But if we only check the cache when the request reaches the front of the queue, the scheduler can keep sending it to the back as if it still had thousands of lines to process.
+The trade-off is that **all eight ranks must pick the same requests in the same order**. Suppose one rank times out waiting for a KV prefetch while the others are still waiting. With the timeout policy enabled, SGLang’s Unified Radix Cache [combines the timeout decisions across ranks](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/mem_cache/unified_radix_cache.py#L3021-L3049). If one rank times out, the whole group stops waiting for that prefetch.
 
-In vLLM V1, even if I scale the TP group from two to eight GPUs, only EngineCore has to order the queue. As long as it has the information it needs, I can change the priority policy without touching the workers.
+How long does it take to schedule and dispatch a batch? [A study of vLLM V1](https://arxiv.org/html/2603.22774v3#S5.F12) ran Llama 3.1 8B on four H100s and 70B on eight. With background requests competing for CPU time, the mean time per decode step spent scheduling, enqueuing and receiving the plan rose from **2–16 ms to 46–73 ms** across the tested configurations. This includes time waiting for the next plan. Removing the message would not eliminate all that time.
 
-The trade-off shows up when the policy needs a new piece of information from each worker. For example, with asynchronous retrieval in LMCache, the scheduler [specifies what to load](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1855-L1876) and the workers [report which requests have finished loading](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1357-L1385). If I want to prioritize requests that are a few pages away from completion, those completion reports alone won’t tell me enough. I need to get partial progress back to EngineCore as well.
+### Throughput and latency on InferenceX
 
-In SGLang, the scheduler runs in the same process as its worker. With HiCache, the shortest-prefill-first policy [checks for newly available prefixes before sorting](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L657-L686). When the agent’s prefix arrives, the scheduler can move it up the queue. The scheduler [records which load belongs to this batch](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler.py#L5114-L5120), and [the worker reads that information from the batch itself](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L672-L677). To expose finer-grained progress, I can extend a local cache interface without adding fields to a message between the scheduler and the worker.
+How much throughput does each engine deliver under the same load? In the [SemiAnalysis InferenceX](https://inferencex.semianalysis.com/) snapshot from **December 27, 2026**, DeepSeek-V4.1-Flash on GB300 peaked at 19,875 output tokens/s/GPU on SGLang and 15,844 on vLLM. The gap was 25.4%, but SGLang ran on 32 GPUs at 9,000 concurrent requests and vLLM on 30 at 6,600.
 
-The cost is that **all schedulers must pick the same batch**. Say one scheduler decides a fetch has timed out while the other keeps waiting. They could pick different requests. With prefetch timeouts enabled, SGLang’s Unified Radix Cache [combines the decisions across ranks](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/mem_cache/unified_radix_cache.py#L3021-L3049). If either rank times out, both stop waiting for that fetch.
+On **30 GB300s at 6,600 concurrent requests**, both runs used 14 GPUs for prefill, 16 for decode and DSpark for speculative decoding. [SGLang](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51041441486/attempts/2) delivered 16,957 output tokens/s/GPU and [vLLM](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51224613589/attempts/1) delivered 15,844. The gap narrowed to **7.0%**. P95 time to first token (TTFT) was **9.24 s for SGLang and 15.21 s for vLLM**.
 
-For a change to queue priorities alone, a single scheduler is convenient. When tuning time to first token (TTFT), I often need to adjust both when a request enters the batch and when its KV moves back into GPU memory. I prefer SGLang for that work because I can debug both decisions in one process.
+The comparison covers six model and workload combinations and includes only runs with at least 16 GPUs. Each pair matches on GPU type and count, parallelism, concurrency, precision, speculative decoding and KV offload. For repeated runs, the chart uses each engine’s highest per-GPU throughput. The 13 pairs cover three models on 16–56 Blackwell GPUs, all using Dynamo, FP4 and separate prefill and decode workers. Twelve pairs replay multi-turn AgentX traces. The DeepSeek-V4-Pro pair uses a single turn with 8,192 input and 1,024 output tokens. Expand any row to see the runs and their dates.
 
-### How much of the prefix survives?
+<InferenceXBenchViz lang="en" />
 
-SGLang’s RadixAttention follows token sequences down a radix tree. vLLM’s automatic prefix caching looks up complete KV blocks by hash. Each block’s hash incorporates the preceding prefix, so seeing the same text after two different prompts doesn’t make its KV interchangeable.
+**SGLang had higher throughput per GPU in 11 of 13 pairs.** Its median advantage across all 13 was **3.5%**. One pair differed by just 0.01%. Only two pairs ran on the same day, and the software versions may differ. The measurements cover the full serving stack, so they cannot isolate the effect of scheduler placement.
 
-In this full-attention example, two prompts share 22 of 36 tokens. With one token per page, SGLang can reuse all 22. With 16 tokens per block, vLLM can reuse the first 16. Set SGLang’s page size to 16 and **both engines have to recompute the same six shared tokens**.
+For DeepSeek-V4.1-Flash, SGLang led on all three metrics in all four pairs. For MiniMax-M3.1-Flash, SGLang delivered more tokens per GPU in six of eight pairs, while **vLLM generated tokens faster for each user in all eight**. Which metric matters depends on the service’s latency requirements.
+
+Suppose the service requires P95 TTFT below 20 seconds and at least 250 tokens/s per user. On 32 GB200s at 800 concurrent requests, both engines cleared the speed target at 281 and 306 tokens/s per user. P95 TTFT was 16.88 s for SGLang and 42.22 s for vLLM. **Only SGLang met both targets.**
+
+On 32 GB300s at 950 concurrent requests, P95 TTFT was 5.29 s for SGLang and 8.87 s for vLLM. Both passed. SGLang delivered 3.9% more tokens per GPU, but streamed 244 tokens/s per user against vLLM’s 267. **Only vLLM met both targets.**
+
+## Where SGLang is easier to extend
+
+Consider a coding agent that reads several thousand lines of code and runs tests. While the tests run, other requests evict the code’s KV from GPU memory. The next turn includes the code and a short test report. If the engine can fetch the old KV from storage, only the report needs prefill. How does the scheduler know when to move that request up the queue?
+
+In a [unit test from SGLang PR #49649](https://github.com/sgl-project/sglang/pull/49649), request A has 4,608 tokens. The radix tree matches 512. HiCache has fetched enough KV from storage to cover the first 4,600 tokens, but the additional KV is still in a buffer outside the tree. Request B has 1,024 tokens and no cache hit.
+
+Under shortest-prefill-first, checking only the tree puts B first because A appears to need 4,096 tokens of prefill. With HiCache’s `wait_complete` policy, the patch [checks for completed prefetches before sorting](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L657-L686). The cache reports a prefix of 4,600 tokens. **A needs only 8 more tokens, so it runs first.** The patch changed scheduling and cache code without changing the GPU worker or the attention kernel.
+
+To see where the process boundary matters, suppose the policy also wants to know how many pages are left to load. With vLLM and LMCache, the scheduler [specifies what to fetch](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1855-L1876) and workers [report completed transfers by request ID](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1357-L1385). The completion list is enough to tell whether a transfer finished. To rank unfinished transfers by pages remaining, EngineCore would also need progress information from the workers.
+
+In SGLang the scheduler [writes the load ID into the batch](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler.py#L5114-L5120) and [the worker reads it directly](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L672-L677). The cache could expose the remaining page count through a local interface. To agree on the order, TP ranks could use the largest remaining count for each request. **This avoids changing a scheduler-to-worker message format.** If only the priority rule changes and the scheduler already has all its inputs, vLLM can keep the change in EngineCore.
+
+How much can the queue order change performance? In a [separate SGLang experiment](https://github.com/sgl-project/sglang/pull/35637), the authors replayed 400 coding-agent requests at 8.42 requests/s on DeepSeek-V4-Flash with eight B300s. UniBoost gives requests with less uncached work a head start while accounting for arrival order. It finished the trace in **323 seconds, 22% less than the 416 seconds** for first-come, first-served. The test used an early port of UniBoost to SGLang v0.5.13, with one run per policy and the same process layout.
+
+### How much of a shared prefix can the GPU reuse?
+
+SGLang’s RadixAttention follows a token sequence down a radix tree to find the longest matching prefix. vLLM’s automatic prefix caching (APC) looks up complete KV blocks by hash. Each block’s hash includes the preceding context. A line of code that appears after two different prompts therefore has different cache keys.
+
+The page or block size also limits reuse. In the full-attention example below, two 36-token prompts share their first 22 tokens. With one token per page, SGLang can reuse all 22. With 16 tokens per block, vLLM can reuse 16. Set SGLang’s page size to 16 as well. **Both engines now recompute the same six shared tokens.**
 
 <PrefixCacheViz client:visible lang="en" />
 
@@ -61,33 +85,19 @@ Now let the agent spend a minute running tests. A least-recently-used policy may
 
 In [SGLang’s SWE-bench replay](https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/), Qwen3.5-397B-A17B ran with tensor parallelism of 8, HiCache and a batch size of 64. Switching from HiRadixCache with LRU to Unified Radix Cache with session tracking took the combined GPU and host hit rate from **about 58% to 67%**. TTFT fell **16.6%**. The experiment changed both the cache implementation and the eviction policy, so it measures their combined effect.
 
-### Comparing multi-GPU runs on InferenceX
+## Why SGLang and Miles fit large-scale MoE training
 
-As of **December 27, 2026**, the highest per-GPU output throughput on [SemiAnalysis InferenceX](https://inferencex.semianalysis.com/) for DeepSeek-V4.1-Flash on GB300 was 19,875 tokens/s for SGLang and 15,844 for vLLM. That looks like a 25.4% lead. SGLang used 32 GPUs at 9,000 concurrent requests. vLLM used 30 GPUs at 6,600.
-
-Fix both runs at **30 GB300s and 6,600 concurrent requests**, with 14 GPUs for prefill, 16 for decode and DSpark on both sides. [SGLang](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51041441486/attempts/2) delivered 16,957 tokens/s/GPU to [vLLM’s](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51224613589/attempts/1) 15,844. The gap is **7.0%**. P95 TTFT was **9.24 s versus 15.21 s**.
-
-I looked at six model and workload combinations on at least 16 GPUs. I matched GPU counts, parallel layouts, concurrency and even the draft model for speculative decoding, taking each engine’s highest throughput within each configuration. That left 13 pairs across three models, all using Dynamo, FP4 and separate prefill and decode workers on 16–56 Blackwell GPUs. Twelve replay multi-turn AgentX traces. The DeepSeek-V4-Pro pair uses a single turn with 8,192 input and 1,024 output tokens. Expand any row for both runs and their dates.
-
-<InferenceXBenchViz lang="en" />
-
-**SGLang had higher output throughput per GPU in 11 of 13 pairs.** The median relative gain across all 13 was **3.5%**. One of those leads was just 0.01%, effectively a tie. Only two pairs ran on the same day. Software versions can differ, so these results tell me which configuration to try first. They can’t tell me how much a scheduler or a kernel contributed.
-
-On DeepSeek-V4.1-Flash, SGLang led on all three metrics in all four pairs. On MiniMax-M3.1-Flash it led on throughput in six of eight, while **vLLM generated faster per user in all eight**. At 800 concurrent requests on 32 GB200s, SGLang delivered 18.6% more tokens per GPU but streamed 281 tokens/s to each user against vLLM’s 306.
-
-Suppose the service requires P95 TTFT under 20 seconds and at least 250 tokens/s per user. In that last pair, P95 TTFT was 16.88 s on SGLang and 42.22 s on vLLM. Both cleared the generation speed target. Only SGLang met the first-token target. When sizing a cluster, I’d start by replaying my traffic on SGLang and look for the highest throughput per GPU among configurations that meet both targets.
-
-## Large-scale MoE reinforcement learning
-
-For large-scale MoE RL, I’d pick **SGLang with Miles**. I want to keep the training GPUs busy even when a few agents run long. With MoE, I also need to get two details right. Can the trainer recover the exact experts that processed each token? And when the weights change, can it send each rollout GPU just its share of the experts?
+For large-scale MoE reinforcement learning, **Miles reuses SGLang’s routing records and weight loader**. During training, each token can go back to the experts that processed it during rollout. After an update, Miles uses the inference engine’s sharding rules to send each GPU the weights it needs.The first constraint, though, is how long the trainer waits for a batch of samples.
 
 ### Can the trainer start while an agent is still running tests?
 
 In the [Miles v0.1 run with GLM-5.2](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#example-training-glm-52-on-terminal-use-tasks-with-64-nvidia-gb300-gpus), 32 GB300s ran coding agents with SGLang and another 32 trained the model. If the whole batch has to finish together, one slow test suite can leave all 32 training GPUs waiting.
 
-Miles [schedules individual trajectories](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#fast-agentic-rollout-by-sglang). As soon as one finishes, another can take its slot. The trainer draws complete groups of samples from a buffer. Once it has enough groups, it can start an update while the slow agent is still running. When the agent returns, the SGLang router sends it back to the same engine and, with DP attention, the same data-parallel rank so it can reuse the KV cache. New sessions go to the least busy rank.
+Miles [schedules individual trajectories](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#fast-agentic-rollout-by-sglang). As soon as one finishes, another can take its slot. The trainer draws complete groups of samples from a buffer. Once it has enough groups, it can start an update while the slow agent is still running.
 
-Over 100 rollout steps, the run averaged **about 4.5 minutes per training step** with a **96% prefix cache hit rate**. There’s a cost to keeping both sides busy. The trainer can update the model while an agent is still generating, and rollout weights trailed the trainer by **1.7 steps on average**. I’d check that lag alongside step time before increasing rollout concurrency.
+When the agent returns, the SGLang router sends it back to the same engine and, with DP attention, the same data-parallel rank so it can reuse the KV cache. New sessions go to the least busy rank.
+
+The run covered 100 rollout steps. Each training step took **about 4.5 minutes** and the **prefix cache hit rate was 96%**. With asynchronous rollout, the trainer can update the model while an agent is still running tests. In this run, rollout weights trailed the trainer by **1.7 steps on average**.
 
 ### How much does it cost to remember which experts ran?
 
@@ -95,13 +105,15 @@ Even with identical weights, a different batch shape or kernel can tip a close r
 
 <RlLoopViz client:visible lang="en" />
 
-[Table 2 of the R3 paper](https://arxiv.org/pdf/2510.11370#page=11) shows why this matters. The authors trained Qwen3-30B-A3B on R2E-Gym-Lite. Plain GRPO collapsed around step 90. With replay, training stayed stable and the SWE-bench Verified score rose from **31.80 to 38.60**. [verl also supports R3 with vLLM](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82). I wouldn’t switch engines just to get replay.
+[Table 2 of the R3 paper](https://arxiv.org/pdf/2510.11370#page=11) reports results for Qwen3-30B-A3B trained on R2E-Gym-Lite. Plain GRPO collapsed around step 90. With replay, training stayed stable and the SWE-bench Verified score rose from **31.80 to 38.60**. [verl also supports R3 with vLLM](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82).
 
-What caught my eye was how SGLang and Miles handle a ten-turn conversation. The old implementation sent the first turn’s routing decisions ten times. Now [Miles tells SGLang how much history it already has](https://github.com/radixark/miles/pull/4035). [SGLang’s `sglang-miles` branch](https://github.com/sgl-project/sglang/pull/43947) offers zstd compression. Qwen3-30B-A3B has 128 experts, so the engine can store each ID in a single byte before compression. Keeping the original rows also means that if SGLang evicts the KV cache and [runs prefill again](https://github.com/radixark/miles/pull/3307), the new routing decisions don’t overwrite the ones made during generation.
+In a ten-turn conversation, sending the full routing history on every turn transmits the first turn’s expert IDs ten times. [Miles tells SGLang how much history it already has](https://github.com/radixark/miles/pull/4035), so SGLang sends only the new rows. [SGLang’s `sglang-miles` branch](https://github.com/sgl-project/sglang/pull/43947) also supports zstd compression. Qwen3-30B-A3B has 128 experts, so each ID fits in one byte instead of four before compression.
+
+If SGLang evicts the KV cache and [runs prefill again](https://github.com/radixark/miles/pull/3307), it may select different experts for earlier tokens. Miles keeps the original expert IDs so the trainer can replay the choices made during generation.
 
 The SGLang benchmark covers a Terminal-Bench replay on eight H200s. Qwen3-30B-A3B generated **96 trajectories over 1,076 turns**. An earlier run of the same workload on the same hardware sent 35.2 GB of routing data. Compressing the full history brought that to 4.58 GB. Sending only new rows brought it to **0.68 GB**. The reconstructed expert choices matched a full fetch on all 96 trajectories.
 
-That’s **98% less routing data**. The more useful number for me is the time to generate the samples. The optimized run took **369.1 seconds with replay and 369.6 seconds without it**. On this workload, recording the expert choices cost almost nothing in elapsed time.
+Together, compression and incremental transfers reduced routing traffic by **98%**. With both optimizations enabled, rollout took **369.1 seconds with replay and 369.6 seconds without it**.
 
 ### Why broadcast every expert to every GPU?
 
@@ -119,14 +131,14 @@ In a separate GLM-5 run, Miles split experts across 16 ranks for training and 64
 
 Broadcast won on the smallest setup. On GLM-5, P2P cut **nearly 50 seconds** from each update. Kimi-K2 used a requantized checkpoint and the P2P time includes GPU postprocessing.
 
-Both columns used SGLang, so the 50 seconds measure the effect of changing the transfer method within Miles. I’d also pick this design for a practical reason. When I change the degree of expert parallelism for rollout, the trainer can reuse SGLang’s sharding logic. I don’t have to keep two implementations in sync.
+Both methods used SGLang for rollout. The 50 seconds measure the savings from changing how Miles transfers weights. Because Miles uses SGLang’s weight loader, changing the degree of expert parallelism for rollout does not require a second implementation of the sharding rules in the trainer.
 
-## Running a model locally
+## Where vLLM’s wider ecosystem helps
 
-If I’m reproducing someone’s experiment on one machine, **I’d often start with vLLM**. The first thing I check is which backend the project’s authors already wired into their example. In [TRL’s GRPO trainer](https://huggingface.co/docs/trl/en/vllm_integration), `use_vllm=True` with `vllm_mode="colocate"` runs generation inside the training process. The models share GPU memory and I don’t have to set up a separate rollout server.
+With vLLM’s wider ecosystem, it’s often easier to find a working configuration for a local experiment. In [TRL’s GRPO trainer](https://huggingface.co/docs/trl/en/vllm_integration), setting `use_vllm=True` and `vllm_mode="colocate"` runs vLLM inside the training process. Training and generation share GPU memory, so a local experiment needs no separate rollout server.
 
 [vLLM](https://pypi.org/project/vllm/#history) first shipped on PyPI in June 2023, seven months before [SGLang](https://pypi.org/project/sglang/#history). On December 27, 2026, GitHub’s Topics pages listed about **5,800** public repositories tagged [`vllm`](https://github.com/topics/vllm) and about **830** tagged [`sglang`](https://github.com/topics/sglang). Projects choose their own tags. Those counts give a rough idea of how much example code you can find, but tell us little about active deployments.
 
-That gap matters less once your tools support both engines. [LLaMA-Factory](https://github.com/hiyouga/LlamaFactory/blob/6f0ec85c4aca070985c00aaf9f4984f6d84bc759/README.md) added vLLM in March 2024 and SGLang in March 2025. Today I can set `infer_backend: sglang` after fine-tuning and use [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) to evaluate the model through SGLang as well.
+Several tools now support both engines. [LLaMA-Factory](https://github.com/hiyouga/LlamaFactory/blob/6f0ec85c4aca070985c00aaf9f4984f6d84bc759/README.md) added vLLM in March 2024 and SGLang a year later. After fine-tuning, `infer_backend: sglang` enables inference with SGLang. [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) also supports SGLang for evaluation.
 
-I’d keep the working backend for a local reproduction. Once I need to change how a cluster schedules agent traffic or move a new set of MoE weights every round, **I’d choose SGLang**.
+For a local experiment with a working vLLM configuration, keeping it saves setup work. **For inference system optimization and large-scale MoE reinforcement learning, I’d choose SGLang.**

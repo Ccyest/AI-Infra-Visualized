@@ -1,6 +1,6 @@
 ---
-title: "SGLang 和 vLLM 有什么区别？"
-description: "我平时做 SGLang 开发，经常有人问我该选哪个引擎。**做推理系统优化和大规模 MoE RL，我会明确选 SGLang。**"
+title: "推理引擎之间，有什么区别？如何选择大模型推理引擎？"
+description: "作为SGLang的一个Maintainer，经常被问的一个问题就是SGLang和VLLM究竟有什么区别。今天我写一篇博客来讨论在我眼中两家推理引擎的区别。虽然作为SGLang的Maintainer，我肯定更加了解SGLang，难以保证百分之一百的客观，但是我会尝试进行技术讲解，并且保证数据来源的客观真实。\n希望看完之后大家能够得到这个问题的解答，并且如果有任何的问题，也非常欢迎DM和评论区提问。"
 publishedDate: "2026-12-27"
 order: 14
 concepts: []
@@ -23,37 +23,61 @@ import PrefixCacheViz from "../../../viz/sglang-vs-vllm/PrefixCacheViz";
 import RlLoopViz from "../../../viz/sglang-vs-vllm/RlLoopViz";
 import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
 
-## 推理系统优化
+## 前提：技术解读
 
-我选 SGLang 做推理系统优化，主要看两点。调度、缓存和 GPU 执行要一起改，代码好不好动？换到几十张卡上跑，在满足延迟要求的前提下，每张卡能多跑多少 token？
+首先在进行选择之前，我们也要先理解不同推理引擎之间的架构区别。
 
 ### 一次请求怎么跑到 GPU 上
 
-拿两张卡做张量并行（TP = 2），两张卡一起算同一个请求。图里每个圆角框代表一个进程。SGLang 先[广播请求](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler_components/request_receiver.py#L101-L109)，两个 Scheduler 各自组出相同的 batch。vLLM V1 由一个 EngineCore 统一调度，再把结果发给两个 Worker。
+当然，Vllm和SGLang架构上有许多大小不同，我们那一个很基础的进行举例：拿两张卡做张量并行（TP = 2），两张卡一起算同一个请求为例。图里每个圆角框代表一个进程。SGLang 先[广播请求](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler_components/request_receiver.py#L101-L109)，两个 Scheduler 各自组出相同的 batch。vLLM V1 由一个 EngineCore 统一调度，再把结果发给两个 Worker。
 
 <RequestPathViz client:visible />
 
-### 调度器放在哪，改代码时有什么区别？
+**vLLM 把整个 TP 组的调度集中在 EngineCore。** 把图里的两张卡换成八张卡，请求队列仍然只排一次。比如要让在线请求优先于离线任务，只需在 EngineCore 里实现这条规则，八个 Worker 按同一份计划执行。Worker 各自保留了请求状态，后续每轮只需接收已有请求的增量更新。
 
-**vLLM 省掉了每张卡重复做调度的工作，SGLang 省掉了每轮把调度结果跨进程发给 Worker 的步骤。** 这个差别在改 KV 缓存的时候很明显。
+**SGLang 的每个 rank 都有自己的调度器。** 请求广播后，八个 rank 各自跑一遍相同的调度逻辑。这样做省掉了每轮跨进程下发调度结果的步骤，调度器组好 batch 就能直接交给同进程的 Worker。按剩余计算量排序时，调度器还能直接查询本地 KV 缓存。刚取回一段前缀，就可以重新估算这个请求还要算多少个 token。
 
-比如一个 coding agent 读完几千行代码，调工具跑测试。等它回来，旧的 KV 已经被挤出显存，引擎一边让请求排队，一边从外部存储把 KV 取回来。KV 一到，可能只剩几十个 token 的测试结果要算。要是等排到队头才查缓存，优先跑短请求的调度器就可能一直把它当成长请求往后排。
+代价是**每个 rank 都得选出相同的请求，顺序也得一致**。比如预取 KV 时，一张卡已经超时，其他卡还在等。各自按本地时钟做决定，就可能排出不同的 batch。SGLang 的 Unified Radix Cache 启用超时策略后，会[汇总各个 rank 的超时判断](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/mem_cache/unified_radix_cache.py#L3021-L3049)。只要有一个超时，整个 TP 组就一起停止等待这次预取。
 
-在 vLLM V1 里，即使同一个 TP 组从两张卡扩到八张卡，也只有 EngineCore 需要给队列排序。只要它手上的信息够用，我改优先级规则，Worker 一行代码都不用动。
+实际跑起来，调度和下发结果要花多久？[一项针对 vLLM V1 的实验](https://arxiv.org/html/2603.22774v3#S5.F12)用 4 张 H100 跑 Llama 3.1 8B，用 8 张跑 70B。在不同配置下，CPU 调度、发送和接收结果三项加起来，每个 decode 步平均花 **2 到 16 毫秒**。加入后台请求、CPU 资源紧张时，升到 **46 到 73 毫秒**。其中包括 Worker 等待下一轮调度的时间。即使省去跨进程传输，也不能把这段等待全部省掉。
 
-麻烦在于，有些信息得从 Worker 那里拿。比如 vLLM 接入 LMCache 异步加载 KV 时，调度端[列出要取哪些数据](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1855-L1876)，Worker [回报哪些请求已经搬完](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1357-L1385)。如果我想把只差几页就能搬完的请求也提前，光看完成名单就不够了。每张卡还差几页，得想办法再传回 EngineCore。
+### 多卡推理的吞吐和延迟
 
-SGLang 的调度器和 Worker 在同一个进程里。以 HiCache 为例，在最短 prefill 优先的策略下，调度器会[先查哪些前缀刚刚取回，再给请求排序](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L657-L686)。这样 agent 的 KV 一到，请求就有机会排到前面。轮到它跑，调度器把[对应的加载编号写进 batch](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler.py#L5114-L5120)，[Worker 直接从 batch 里取](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L672-L677)。要把剩余页数也纳入调度，我可以直接扩展本地缓存接口。
+同一个模型跑在同一种 GPU 上，直接比峰值容易高估差距。看 [SemiAnalysis InferenceX](https://inferencex.semianalysis.com/zh) 截至 **2026 年 12 月 27 日**的数据，DeepSeek-V4.1-Flash 在 GB300 上的单卡输出吞吐峰值，SGLang 是 19,875 tok/s，vLLM 是 15,844 tok/s，相差 25.4%。但前者用了 32 张卡、并发 9,000，后者用了 30 张卡、并发 6,600。
 
-不过，**让每张卡自己调度，就得保证所有卡选中同一批请求**。比如两个进程各看自己的时钟，一边觉得预取超时了，另一边还在等，组出来的 batch 就可能不一样。为此，SGLang 的 Unified Radix Cache 在启用预取超时策略时，会[汇总各张卡的超时判断](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/mem_cache/unified_radix_cache.py#L3021-L3049)。只要有一张卡超时，大家就一起停止等待这次预取。
+把两边都固定到 **30 张 GB300、并发 6,600**，其中 14 张做 prefill，16 张做 decode，都用 DSpark。[SGLang](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51041441486/attempts/2) 的单卡输出是 16,957 tok/s，[vLLM](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51224613589/attempts/1) 是 15,844 tok/s，差距缩小到 **7.0%**。P95 首 token 延迟（TTFT）分别是 **9.24 秒和 15.21 秒**。
 
-所以只改队列优先级，我觉得 vLLM 的集中调度很省心。要压低首 token 延迟（TTFT），我经常得同时调整请求进 batch 和 KV 搬回显存的时机。能在一个进程里把这两件事一起调通，是我更愿意在 SGLang 上做二次开发的原因。
+这次对比覆盖 6 种模型和负载组合，只统计至少使用 16 张卡的记录。每组对比的 GPU 型号、卡数、并行方式、并发、精度、投机解码和 KV 卸载设置都相同。同一配置有多次记录时，各取单卡输出吞吐最高的一次。最终配出 13 组，涉及 3 个模型，使用 16 到 56 张 Blackwell GPU，都采用 Dynamo 和 FP4，prefill 和 decode 分开部署。其中 12 组回放 AgentX 多轮请求，DeepSeek-V4-Pro 那一组是单轮输入 8,192、输出 1,024 个 token。点开任意一行可以查看原始数据和测试日期。
 
-### 命中的前缀能用多少
+<InferenceXBenchViz />
 
-SGLang 的 RadixAttention 沿着基数树找最长公共前缀。vLLM 的自动前缀缓存（APC）按完整的 KV 块查哈希。每个块的哈希都包含前面那段上下文的信息，所以同一句话接在两段不同的代码后面，KV 也不能直接通用。
+**13 组里，SGLang 有 11 组单卡吞吐更高**，其中一组只差 0.01%，基本持平。逐组计算 SGLang 相对 vLLM 的吞吐变化，13 组的中位数是 **+3.5%**。只有两组在同一天测试，软件版本也可能不同。这些数据测的是整套推理服务，无法单独算出调度器放在哪个进程能省多少时间。
 
-用全注意力模型举个例子。两个请求各有 36 个 token，前 22 个相同。SGLang 每页放 1 个 token 时，可以复用 22 个。vLLM 每块放 16 个，就只能复用 16 个。把图里 SGLang 的页大小也切到 16，**两边都得重算那 6 个 token**。
+DeepSeek-V4.1-Flash 的 4 组里，SGLang 的三项指标都更好。MiniMax-M3.1-Flash 的 8 组里，SGLang 有 6 组单卡吞吐更高，**单用户生成速度则是 vLLM 全部 8 组都更快**。
+
+假设服务要求 P95 首 token 延迟低于 20 秒，单用户生成速度至少 250 tok/s。用 32 张 GB200 跑 MiniMax，并发 800 时，SGLang 和 vLLM 的单用户速度分别是 281 和 306 tok/s，都够快。但 P95 首 token 延迟分别是 16.88 秒和 42.22 秒，**只有 SGLang 同时达标**。
+
+还是 MiniMax，换成 32 张 GB300、并发 950。两边的 P95 首 token 延迟分别是 5.29 秒和 8.87 秒，都在 20 秒以内。SGLang 的单卡吞吐高了 3.9%，单用户速度却只有 244 tok/s，vLLM 是 267 tok/s。这组配置下，**只有 vLLM 同时达标**。
+
+## SGLang 的二次开发优势在哪？
+
+以调度器按剩余计算量排序为例。一个 coding agent 读完几千行代码，调用工具跑测试。等测试结束，代码对应的 KV 已经被挤出显存。下一轮请求带着原来的代码和几十个 token 的测试结果一起回来。只要能从外部存储取回旧的 KV，就只需要对测试结果做 prefill。调度器什么时候才能知道，这个长请求已经变成了短请求？
+
+[SGLang PR #49649 的单元测试](https://github.com/sgl-project/sglang/pull/49649)里，请求 A 有 4,608 个 token，基数树里能匹配到 512 个。HiCache 又从外部存储取回了一段 KV，连起来能覆盖前 4,600 个 token，但新取回的部分还在树外的缓冲区里。请求 B 有 1,024 个 token，完全没命中。
+
+按最短 prefill 优先的策略，只查树就会先跑 B，因为 A 看起来还要算 4,096 个 token。这个 PR 改了检查预取结果的时机。HiCache 使用 `wait_complete` 策略时，调度器会[先查哪些预取已经完成，再给请求排序](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L657-L686)。这时 A 命中了 4,600 个 token，**只剩 8 个要算，就排到了 B 前面**。这次改动集中在调度和缓存模块，GPU Worker 和 Attention kernel 都没动。
+
+再往前走一步，假设想让只差几页就能加载完的请求先排到前面。vLLM 接入 LMCache 时，调度端[列出要取哪些数据](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1855-L1876)，Worker [回报已完成传输的请求 ID](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1357-L1385)。这份名单能回答“搬完了吗”，却没有“还剩几页”。要按剩余页数排序，就得把进度也传回 EngineCore。
+
+SGLang 的调度器把[加载编号写进 batch](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler.py#L5114-L5120)，[Worker 直接从 batch 里读](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L672-L677)。要按剩余页数排序，可以扩展进程内的缓存接口，让每个 rank 读出本地进度，再按最慢那张卡的剩余页数统一排序。**调度和缓存要一起改时，SGLang 少改一层跨进程接口。** 如果排序用到的信息都在调度端，vLLM 把改动集中在 EngineCore 就够了。
+
+换一种排队方式，能快多少？[另一组 SGLang 实验](https://github.com/sgl-project/sglang/pull/35637)用 8 张 B300 跑 DeepSeek-V4-Flash，以每秒 8.42 个请求的速率回放 400 条 coding agent 请求。按到达顺序调度，全部跑完要 416 秒。换成 UniBoost，调度器会根据到达时间和未命中的 token 数，把剩余计算量小的请求适当提前。**总耗时降到 323 秒，缩短了 22%**。这次用的是移植到 SGLang v0.5.13 的早期实现，两种策略各跑一次，进程布局没有变。
+
+### 共同前缀里有多少 KV 能复用？
+
+SGLang 的 RadixAttention 沿着基数树找最长公共前缀。vLLM 的自动前缀缓存（APC）按完整的 KV 块查哈希。每个块的哈希都包含前文信息，所以同一行代码接在两段不同的上下文后面，也会对应不同的缓存键。
+
+能复用多少还取决于页或块的大小。图里用的是全注意力模型，两个请求各有 36 个 token，前 22 个相同。SGLang 每页放 1 个 token 时，可以复用 22 个。vLLM 每块放 16 个，只能复用 16 个。把 SGLang 的页大小也切到 16，**两边都得重算那 6 个 token**。
 
 <PrefixCacheViz client:visible />
 
@@ -61,25 +85,9 @@ SGLang 的 RadixAttention 沿着基数树找最长公共前缀。vLLM 的自动�
 
 [SGLang 在 SWE-bench 上做过一次回放](https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/)。Qwen3.5-397B-A17B 用 8 卡张量并行，开启 HiCache，batch size 为 64。从 HiRadixCache 加 LRU 换成带会话管理的 Unified Radix Cache 后，GPU 和主机内存合计命中率从约 **58% 提到 67%**，TTFT **降低了 16.6%**。这次同时换了缓存实现和淘汰策略，测到的是两者加起来的效果。
 
-### InferenceX 上的多卡表现
+## 为什么大规模 MoE 后训练适合用 SGLang 和 Miles？
 
-截至 **2026 年 12 月 27 日**，在 [SemiAnalysis InferenceX](https://inferencex.semianalysis.com/zh) 上看 DeepSeek-V4.1-Flash 跑 GB300，单卡输出吞吐的峰值分别是 SGLang 19,875 tok/s、vLLM 15,844 tok/s。乍一看，SGLang 高了 25.4%。点开配置就能看到，前者用了 32 张卡、并发 9,000，后者用了 30 张卡、并发 6,600。
-
-把两边都固定到 **30 张 GB300、并发 6,600**，其中 14 张做 prefill，16 张做 decode，都用 DSpark。[SGLang](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51041441486/attempts/2) 的单卡输出是 16,957 tok/s，[vLLM](https://github.com/SemiAnalysisAI/InferenceX/actions/runs/51224613589/attempts/1) 是 15,844 tok/s。这样比，**吞吐高 7.0%**，P95 首 token 延迟分别是 **9.24 秒和 15.21 秒**。
-
-这次我查了 6 种模型和负载的组合，只比至少用 16 张卡的配置。两边的卡数、并行方式和并发都要对得上，投机解码用的草稿模型也得一样。同一配置有多次记录时，各取单卡输出吞吐最高的一次。最后能配上的有 13 组，涉及 3 个模型，都是 16 到 56 张 Blackwell GPU，用 Dynamo、FP4，prefill 和 decode 分开部署。其中 12 组回放 AgentX 多轮请求，DeepSeek-V4-Pro 那一组是单轮输入 8,192、输出 1,024 个 token。点开任意一行可以看原始数据和测试日期。
-
-<InferenceXBenchViz />
-
-**13 组里，SGLang 有 11 组单卡输出吞吐更高。** 逐组算相对 vLLM 的提升，取全部 13 组的中位数，是 **3.5%**。其中有一组只差 0.01%，实际可以当成打平。只有两组是同一天测的，软件版本也可能不同。光看这张图，没法把差距归到某个调度策略或 kernel 上。
-
-分模型看更有意思。DeepSeek-V4.1-Flash 的 4 组里，SGLang 的三项指标都更好。MiniMax-M3.1-Flash 的 8 组里，SGLang 有 6 组单卡吞吐更高，**单用户生成速度却是 vLLM 全部更快**。比如 32 张 GB200、并发 800，SGLang 每张卡多产出 18.6% 的 token，单个用户看到的速度却是每秒 281 个，vLLM 是 306 个。
-
-假设这个服务要求 P95 首 token 延迟在 20 秒以内，生成速度至少 250 tok/s。上面这组里，SGLang 的首 token 延迟是 16.88 秒，vLLM 是 42.22 秒。两边生成速度都够，只有 SGLang 满足首 token 要求。做集群容量规划，我会先拿 SGLang 回放自己的流量，在满足延迟要求的配置里挑单卡吞吐最高的。
-
-## 大规模 MoE 后训练
-
-做大规模 MoE RL，我会选 **SGLang + Miles**。跑编程任务，先得想办法让训练卡少等那些迟迟跑不完的 agent。换成 MoE 模型，还得处理好专家路由和权重同步。训练时，能不能找回每个 token 当时走过的专家？更新权重时，能不能让每张推理卡只收自己用得上的那一份？
+在大规模 MoE 强化学习（RL）里，**Miles 直接复用了 SGLang 的路由记录和权重加载代码**。训练时，每个 token 可以沿用采样时选中的专家。每次更新权重，Miles 按照推理端的切分规则，把更新后的专家权重发给对应的 GPU。在此之前，训练端得先等到足够的样本。
 
 ### 一个 agent 还在跑测试，32 张训练卡都得等吗？
 
@@ -89,7 +97,7 @@ Miles [按单条轨迹调度采样](https://www.lmsys.org/blog/2026-08-18-miles-
 
 等测试结果回来，SGLang 的路由器会把这个会话送回原来的引擎。如果开了 DP Attention，还会指定原来的 DP rank，尽量复用上一轮的 KV。新会话优先分给负载最低的 rank。
 
-这次连续跑了 100 个采样步，**每个训练步约 4.5 分钟，前缀缓存命中率 96%**。异步也有代价。等 agent 跑完测试，训练端可能已经更新了好几次权重。这次采样用的权重平均落后训练端 **1.7 步**。要不要继续加采样并发，我会把这个差距和每步耗时放在一起看。
+这次实验连续跑了 100 个采样步，**每个训练步约 4.5 分钟，前缀缓存命中率 96%**。异步采样期间，agent 还在跑测试，训练端可能已经更新了几次权重。实验中，采样用的权重平均落后训练端 **1.7 步**。
 
 ### 记下每个 token 走过的专家，要花多少时间？
 
@@ -97,15 +105,15 @@ Miles [按单条轨迹调度采样](https://www.lmsys.org/blog/2026-08-18-miles-
 
 <RlLoopViz client:visible />
 
-[R3 论文的表 2](https://arxiv.org/pdf/2510.11370#page=11)里，作者用 R2E-Gym-Lite 训练 Qwen3-30B-A3B。直接跑 GRPO，训练在第 90 步左右崩了。加上路由回放后，训练保持稳定，SWE-bench Verified 得分从 **31.80 提到 38.60**。[verl 配 vLLM 也能做 R3](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82)。如果只为了用上回放，我不会换引擎。
+[R3 论文的表 2](https://arxiv.org/pdf/2510.11370#page=11)里，作者用 R2E-Gym-Lite 训练 Qwen3-30B-A3B。使用 GRPO 时，训练在第 90 步左右崩溃。加上路由回放后，训练保持稳定，SWE-bench Verified 得分从 **31.80 提到 38.60**。[verl 配 vLLM 也能做 R3](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82)。
 
-我更关心多轮对话里这些数据怎么传。以前一个 agent 连续调十轮工具，第一轮的专家编号也得跟着传十遍。现在，[Miles 会告诉 SGLang 自己已经存到了哪儿](https://github.com/radixark/miles/pull/4035)，后面只取新增的部分。Qwen3-30B-A3B 有 128 个专家，编号只要一个字节就够了。SGLang 在 `sglang-miles` 分支上提供了新的编码选项，先把每个编号从四字节缩到一个字节，再用 zstd 压缩。
+在一段十轮对话里，如果每轮都传完整的路由记录，第一轮的专家编号就会传十次。[Miles 把已保存的记录长度发给 SGLang](https://github.com/radixark/miles/pull/4035)，SGLang 每轮只返回新增的部分。Qwen3-30B-A3B 有 128 个专家，一个字节就能存下一个编号。SGLang 的 `sglang-miles` 分支支持先把每个编号从 4 字节缩到 1 字节，再用 zstd 压缩。
 
-保留原始记录还有一个好处。哪怕旧的 KV 被挤掉了，SGLang [重新做 prefill 时选了别的专家](https://github.com/radixark/miles/pull/3307)，训练端拿到的依然是当初生成回答时选的那一组。
+如果旧的 KV 被挤出显存，SGLang [重新做 prefill 时可能选中不同的专家](https://github.com/radixark/miles/pull/3307)。Miles 保留了原始记录，训练端仍能回放当初生成回答时选中的专家。
 
 [SGLang 的这组实测](https://github.com/sgl-project/sglang/pull/43947)用 8 张 H200 跑 Qwen3-30B-A3B，回放了 Terminal-Bench 的 **96 条轨迹，共 1,076 轮对话**。同样的硬件和任务，早先每轮都传完整历史，一共传了 35.2 GB 路由数据。压缩后仍传完整历史，降到 4.58 GB。再改成只传新增部分，只剩 **0.68 GB**。把数据拼回去，96 条轨迹选中的专家都跟全量取回的一致。
 
-路由数据少传了 **98%**。更关键的是，优化后开回放采样用了 **369.1 秒**，关掉回放用了 **369.6 秒**。在这批任务上，记下每个 token 走过的专家，几乎没增加采样耗时。
+压缩后只传新增记录，路由数据的传输量减少了 **98%**。采用这两项优化后，开启回放和关闭回放的采样耗时分别为 **369.1 秒和 369.6 秒**。
 
 ### 每张推理卡只用一部分专家，为什么要收下全部权重？
 
@@ -123,14 +131,14 @@ Miles [按单条轨迹调度采样](https://www.lmsys.org/blog/2026-08-18-miles-
 
 训练和采样各一台机器时，广播更快。在 GLM-5 上，P2P 每次更新能省下将近 **50 秒**。Kimi-K2 用了重新量化的 checkpoint，P2P 耗时包含 GPU 后处理。
 
-表里两列都用 SGLang 采样，这 50 秒是 Miles 改了权重传输方式省下来的。我选这套设计还有个很实际的原因。下次调整推理端的专家并行度，哪些专家该发到哪张卡，仍然由 SGLang 的加载代码决定。我不用在训练框架里再维护一套切分逻辑。
+表里两列都用 SGLang 采样。GLM-5 每次更新省下的约 50 秒，来自 Miles 改用点对点传输。由于 Miles 复用了 SGLang 的权重加载代码，调整采样端的专家并行度时，训练端无需单独维护一套切分规则。
 
-## 本地跑模型
+## vLLM 的生态优势体现在哪？
 
-如果只是想在一台机器上复现别人的实验，**vLLM 往往更省事**。我会先看项目作者给的例子用什么后端。比如用 [TRL](https://huggingface.co/docs/trl/en/vllm_integration) 跑 GRPO，设好 `use_vllm=True` 和 `vllm_mode="colocate"`，就能在训练进程里采样。两边共用显存，自己不用再起一个推理服务。
+vLLM 的生态更广，直接的好处是复现实验时更容易找到现成配置。比如用 [TRL](https://huggingface.co/docs/trl/en/vllm_integration) 跑 GRPO，设置 `use_vllm=True` 和 `vllm_mode="colocate"`，vLLM 就能在训练进程里采样。训练和采样共用显存，无需单独启动推理服务。
 
 [vLLM](https://pypi.org/project/vllm/#history) 在 2023 年 6 月就发了 PyPI 包，比 [SGLang](https://pypi.org/project/sglang/#history) 早七个月。到 2026 年 12 月 27 日，按 GitHub Topics 页面统计，打了 [`vllm`](https://github.com/topics/vllm) 标签的公开仓库约有 **5,800** 个，打了 [`sglang`](https://github.com/topics/sglang) 的约有 **830** 个。标签是项目自己打的，只能粗略反映能搜到多少相关项目，不能用来推算有多少人在生产环境里用。
 
-SGLang 也在追。[LLaMA-Factory](https://github.com/hiyouga/LlamaFactory/blob/6f0ec85c4aca070985c00aaf9f4984f6d84bc759/README.md) 在 2024 年 3 月接入 vLLM，一年后接入 SGLang。现在微调完模型，设 `infer_backend: sglang` 就能试推理，做评测的 [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) 也已经支持 SGLang。
+一些工具已经同时支持两个引擎。[LLaMA-Factory](https://github.com/hiyouga/LlamaFactory/blob/6f0ec85c4aca070985c00aaf9f4984f6d84bc759/README.md) 在 2024 年 3 月接入 vLLM，一年后接入 SGLang。现在微调完模型，设 `infer_backend: sglang` 就能试推理，做评测的 [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness) 也已经支持 SGLang。
 
-本地复现实验，现成的例子能跑，我一般就沿用。等到要自己改调度，让一批 agent 更快拿到首个 token，或者每轮都要给几百张卡更新 MoE 权重，**我会明确选 SGLang。**
+本地复现实验，项目已经给了能跑的 vLLM 配置，沿用它最省事。**做推理系统优化和大规模 MoE 后训练，我会明确选 SGLang。**
