@@ -97,36 +97,51 @@ vLLM 0.29.0 用多进程执行时，EngineCore 和 GPU Worker 各自保存请求
 
 ## 训推生态
 
-### 在 verl 里只换采样引擎
+2026 年 12 月 30 日，我用 SGLang + Miles 和 vLLM + [TRL](https://huggingface.co/docs/trl/v1.21.0/en/grpo_trainer) 跑了同样的 112 道 [HotpotQA](https://huggingface.co/datasets/hotpotqa/hotpot_qa) 多跳问答题。Qwen3-4B 从十篇文章中选一篇读，读完再选第二篇，最后回答。每步 GRPO 用 8 道题，每题采样 4 次。一张卡训练，另一张卡用更新后的权重采样。[逐步数据和复现脚本](../../benchmarks/sglang-vs-vllm-agent-rl.zip)。
 
-2026 年 12 月 30 日，我在同一台机器的 4 张 B200 上用 Qwen3-30B-A3B 跑了两次 GRPO。训练用 FSDP2，参数和优化器状态卸载到 CPU。采样复用这 4 张卡，BF16、TP = 4。两次用的题目和顺序相同，每步 16 道 GSM8K 题，每题采样 4 次，每次最多生成 256 个 token。[逐步数据和复现命令](../../benchmarks/sglang-vs-vllm-verl.json)。
+### 训练端能复现采样时的概率吗？
 
-每组跑 12 步，取第 5 到 12 步的中位数。[采样](https://github.com/verl-project/verl/blob/e0760d7a8c6c0f69273753e645afab648b01bc01/verl/trainer/ppo/ray_trainer.py#L1508-L1518)包括引擎让出显存的时间，[权重同步](https://github.com/verl-project/verl/blob/e0760d7a8c6c0f69273753e645afab648b01bc01/verl/workers/engine_workers.py#L821-L877)包括恢复显存的时间。训练端在更新权重前重算每个生成 token 的 logprob，与采样时的值相减，[取绝对值再求平均](https://github.com/verl-project/verl/blob/e0760d7a8c6c0f69273753e645afab648b01bc01/verl/utils/debug/metrics.py#L85-L134)，得到每步的训推偏差。
+假设模型选了第 7 篇。权重还没更新，训练端用相同的上下文重算选中「7」的概率。做重要性采样校正时，两次概率之比本应是 1。两边前向计算的舍入方式不同，就可能让比值偏离 1。
 
-| 每步中位数 | SGLang 0.5.20 | vLLM 0.29.0 |
+Miles 的 true on-policy 模式把训练端和 SGLang 的计算对齐，连 [Qwen3 最后一层 RMSNorm](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/fsdp_utils/models/qwen3.py#L23-L62) 也有专门的实现。vLLM 的 [batch-invariant 模式](https://docs.vllm.ai/en/v0.35.0/features/batch_invariance/)让同一个请求换个 batch 也能复现推理结果。它不约束训练端的计算，这里 TRL 用的是 PyTorch SDPA。
+
+两组各用两张 H200，要求答案附原文依据。换 3 个种子，各跑 14 步。按 [BF16 精度](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/data/rollout.py#L44-L50)比较两次 [logprob 的绝对差](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/loss/hub/losses.py#L354-L368)，只算模型生成的 token，先在每条轨迹内取平均，再对轨迹取平均。
+
+| 平均绝对差 | SGLang + Miles | vLLM + TRL |
 | --- | ---: | ---: |
-| 采样 | 2.56 秒 | 2.23 秒 |
-| 训练端重算 logprob | 16.23 秒 | 16.31 秒 |
-| 训练端更新模型 | 20.75 秒 | 22.22 秒 |
-| 权重同步 | 11.56 秒 | 9.94 秒 |
-| 完整训练步 | 51.55 秒 | 51.20 秒 |
-| 训推偏差 | 0.0146 | 0.0153 |
+| 种子 1234 | 0 | 0.00724 |
+| 种子 2027 | 0 | 0.00645 |
+| 种子 7331 | 0 | 0.00714 |
 
-**8 个训练步里，vLLM 的采样都更快**，总输出也略多（102,933 对 102,178 个 token）。权重同步有 7 步更快。但这次用 vLLM 采样时，训练端更新模型花的时间更长。看完整训练步，两边的中位数只差 **0.7%**，其中 5 步 SGLang 用时更短。
+**SGLang + Miles 在记录精度下，42 步偏差都为零**，其中 23 步梯度非零。保留确定性推理和 FA3，关闭训推对齐配置，用第一个种子重跑，14 步都出现了偏差。这项结果只说明 Qwen3-4B 的概率对齐了，训练后的准确率要另测。
 
-SGLang 的训推偏差略小。两边采样出的回答不同，更新后的权重也会不同。单机各跑一次，还看不出哪个引擎在大规模训练时更稳定。
+### 一步训练要多久？
 
-### 用 Miles 做大规模 MoE 训练，我为什么选 SGLang
+在同一台机器的两张 B200 上，两边用常规配置，按选文和答案打分。从这批开始采样计时，到下批开始为止，包含工具调用、打分、训练和权重同步。每组 14 步，去掉两步预热，剩下 11 个完整间隔。
 
-图里，采样时一个 token 走了 2 号和 7 号专家。训练时如果重新选了 2 号和 8 号，梯度就给了没参与采样的 8 号专家。路由回放（R3）让训练沿用采样时的选择。[verl 配 vLLM 也支持 R3](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82)。
+| 每步中位数 | SGLang + Miles | vLLM + TRL |
+| --- | ---: | ---: |
+| 种子 1234 | 2.94 秒 | 2.06 秒 |
+| 种子 2027 | 3.05 秒 | 2.05 秒 |
+| 种子 7331 | 3.04 秒 | 2.03 秒 |
+
+**33 步里，vLLM + TRL 每步都更快**，包括两边梯度都非零的 16 步。vLLM 共生成 55,215 个 token，SGLang 生成 55,309 个。单看框架的权重同步调用，TRL 三组的中位数为 47～48 ms，Miles 为 116～119 ms。
+
+差距主要出在训练端。即使没开 CPU offload，[Miles 每步也会调用](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/train.py#L77-L83) `clear_memory()`，做 [GPU 同步、Python 垃圾回收和显存缓存清理](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/utils/memory_utils.py#L10-L16)。只跳过这次调用重跑，三组每步中位数分别缩短 **0.68、0.81、0.75 秒**，原来的差距缩小了约四分之三。
+
+### 大规模 MoE 训练，我为什么选 SGLang + Miles
+
+图里，采样时一个 token 走了 2 号和 7 号专家。训练时如果改选 2 号和 8 号，梯度就给了没参与这次计算的 8 号。路由回放（R3）把采样时的选择存下来，训练时沿用。
 
 <RlLoopViz client:visible />
 
-一个 agent 跑了十轮，第一轮的专家编号就可能传十次。[Miles 告诉 SGLang 已保存的行数](https://github.com/radixark/miles/pull/4035)，让它只返回新增记录。[`sglang-miles` 分支的实验](https://github.com/sgl-project/sglang/pull/43947)回放了 Terminal-Bench 的 96 条轨迹，共 1,076 轮。同样用 zstd 压缩，增量传输把路由数据从 **4.58 GB 降到 0.68 GB**，还原的记录逐条一致。
+每次工具调用都会把对话拉长。[Miles + SGLang](https://github.com/radixark/miles/pull/4035) 和 [vLLM](https://docs.vllm.ai/en/v0.35.0/training/rollout_artifacts/routed_experts/) 都能跳过已经传回的路由记录。如果回放只需要知道选了哪些专家，SGLang 还可以把专家编号[排序后用 zstd 压缩](https://github.com/sgl-project/sglang/blob/c1978789b7b3fab7b8184b93016ca7849d129aae/python/sglang/srt/state_capturer/routed_experts_codec.py#L1-L10)。
 
-反过来，训练端往推理卡发权重时也有重复传输。以 GLM-5 为例，每张推理卡只需要 1/64 的路由专家权重。[Miles 在训练端复用 SGLang 的权重加载代码](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59)，切好每张卡需要的分片，再[通过 RDMA 直接写过去](https://www.lmsys.org/blog/2026-04-29-p2p-update/)。换并行配置时，不用再维护第二套权重切分规则。
+在同一张 B200 上，我用 Qwen3-30B-A3B 回放了 4B 模型的 64 条三轮轨迹。192 次输入逐条相同，每个 token 在每层都返回 8 个不同的专家编号。增量路由字段合计 **SGLang（Triton）16.49 MB，vLLM 21.22 MB**。把 SGLang 的同一批编号换成 vLLM 用的 NumPy 格式，也是 21.22 MB。**压缩让路由字段小了 22.3%。**
 
-训练和采样各用 16 个节点时，[Miles 测得](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) GLM-5 每次权重更新从 NCCL 广播的 **58.30 秒降到 P2P 的 8.48 秒**。两组都用 SGLang。[vLLM 0.36 也支持分片传输](https://docs.vllm.ai/en/v0.36.0/training/weight_updates/engines/sharded_rdt/)。**我在 Miles 上选 SGLang，省的是自己对接增量路由、维护权重切分规则的工作。**
+权重更新时，数据反过来传。以 GLM-5 为例，每张采样卡只用到 1/64 的路由专家权重。[Miles 在训练端复用 SGLang 的权重加载代码](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59)，切好分片，[直接发给对应的 GPU](https://www.lmsys.org/blog/2026-04-29-p2p-update/)。
+
+训练和采样各用 16 个节点，[Miles 测得](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results)每次更新用广播要 **58.30 秒**，用 P2P 要 **8.48 秒**。两组都用 SGLang。[vLLM 也支持分片传输](https://docs.vllm.ai/en/v0.36.0/training/weight_updates/engines/sharded_rdt/)。我选 SGLang + Miles 做大规模 MoE 后训练，主要因为换并行配置时，训推两端只需维护一套权重切分规则。
 
 ## 社区广度
 

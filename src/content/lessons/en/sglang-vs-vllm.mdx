@@ -99,36 +99,51 @@ Shared state also comes with a cost. During speculative decoding, the forward pa
 
 ## Training and inference
 
-### Swapping rollout engines in verl
+I ran SGLang + Miles and vLLM + [TRL](https://huggingface.co/docs/trl/v1.21.0/en/grpo_trainer) on the same 112 [HotpotQA](https://huggingface.co/datasets/hotpotqa/hotpot_qa) questions on December 30, 2026. Qwen3-4B chose an article from ten titles, read it, chose a second, then answered. Each GRPO step used eight questions with four attempts each. One GPU trained the model and sent updated weights to the other for sampling. [Data and scripts](../../../benchmarks/sglang-vs-vllm-agent-rl.zip).
 
-On December 30, 2026, I ran the same GRPO job twice on four B200s with Qwen3-30B-A3B. Both runs used FSDP2 with parameter and optimizer offload to CPU and the same four GPUs for BF16 rollout (TP = 4). Each step used the same 16 GSM8K questions in the same order, with four samples per question and a 256-token limit per answer. [Per-step data and commands](../../../benchmarks/sglang-vs-vllm-verl.json).
+### Can the trainer reproduce the sampler’s probabilities?
 
-I ran 12 steps per engine and took the median of steps 5–12. [Rollout](https://github.com/verl-project/verl/blob/e0760d7a8c6c0f69273753e645afab648b01bc01/verl/trainer/ppo/ray_trainer.py#L1508-L1518) includes putting the engine to sleep. [Weight sync](https://github.com/verl-project/verl/blob/e0760d7a8c6c0f69273753e645afab648b01bc01/verl/workers/engine_workers.py#L821-L877) includes restoring memory for rollout. The [log probability gap](https://github.com/verl-project/verl/blob/e0760d7a8c6c0f69273753e645afab648b01bc01/verl/utils/debug/metrics.py#L85-L134) is the mean absolute difference per generated token between rollout and the trainer’s recomputation before the weight update.
+Suppose the model picks article 7. Before the weights change, the trainer scores the token “7” in the same context. The probability ratio used for importance sampling should be 1. Rounding differences between the two forward passes can move it away from 1.
 
-| Median per step | SGLang 0.5.20 | vLLM 0.29.0 |
+Miles’ true on-policy mode matches SGLang’s math down to [Qwen3’s final RMSNorm](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/fsdp_utils/models/qwen3.py#L23-L62). vLLM’s [batch-invariant mode](https://docs.vllm.ai/en/v0.35.0/features/batch_invariance/) aims to keep results consistent across different batches. TRL still scores tokens with PyTorch SDPA.
+
+I used two H200s per stack and asked the model to cite supporting sentences. For each of three seeds, I ran 14 steps. I compared [absolute logprob differences](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/loss/hub/losses.py#L354-L368) at [BF16 precision](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/data/rollout.py#L44-L50), averaging over generated tokens in each trajectory, then across trajectories.
+
+| Mean gap | SGLang + Miles | vLLM + TRL |
 | --- | ---: | ---: |
-| Rollout | 2.56 s | 2.23 s |
-| Recompute log probabilities | 16.23 s | 16.31 s |
-| Policy update | 20.75 s | 22.22 s |
-| Weight sync | 11.56 s | 9.94 s |
-| Full GRPO step | 51.55 s | 51.20 s |
-| Mean absolute logprob gap | 0.0146 | 0.0153 |
+| Seed 1234 | 0 | 0.00724 |
+| Seed 2027 | 0 | 0.00645 |
+| Seed 7331 | 0 | 0.00714 |
 
-**vLLM finished rollout sooner in all eight steps** while generating slightly more tokens in total (102,933 vs. 102,178). It also synced weights faster in seven steps. The trainer spent more time updating the policy in the vLLM run. Across the full step, the medians differed by just **0.7%**, and SGLang finished first in five of the eight pairs.
+**SGLang + Miles logged zero difference in all 42 steps**, including the 23 with nonzero gradients. Keeping deterministic inference and FA3 but disabling the alignment settings brought the gap back in all 14 steps of a rerun with the first seed. This test measures agreement before an update. It cannot predict final accuracy.
 
-SGLang had a slightly smaller log probability gap. Each engine sampled its own answers and updated its own weights. One short run per engine on a single node cannot establish which trains more reliably at scale.
+### Time per training step
 
-### Why I use SGLang with Miles
+I timed both stacks in standard mode on the same two B200s, scoring article choice and answers. Each step ran from one rollout start to the next, including tool calls, rewards, training and weight sync. Each 14-step run gave 11 full intervals after two warmup steps.
 
-In the diagram, the rollout sends a token to experts 2 and 7. If the trainer picks 2 and 8, expert 8 gets a gradient for a token it never processed during rollout. Routing replay (R3) preserves the original choices. [verl with vLLM supports R3 too](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82).
+| Median | SGLang + Miles | vLLM + TRL |
+| --- | ---: | ---: |
+| Seed 1234 | 2.94 s | 2.06 s |
+| Seed 2027 | 3.05 s | 2.05 s |
+| Seed 7331 | 3.04 s | 2.03 s |
+
+**vLLM + TRL finished sooner in all 33 steps**, including the 16 with nonzero gradients on both sides. The two stacks generated 55,215 and 55,309 tokens respectively. Median time inside each framework’s weight sync call ranged from 47 to 48 ms for TRL and 116 to 119 ms for Miles.
+
+Most of the gap came from the trainer. Even without CPU offload, [Miles calls](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/train.py#L77-L83) `clear_memory()` between steps to [synchronize the GPU, run Python garbage collection and release unused cache](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/utils/memory_utils.py#L10-L16). Skipping just that call reduced median step time by **0.68, 0.81 and 0.75 seconds**, closing roughly three quarters of the gap.
+
+### Why I use SGLang with Miles for large MoE runs
+
+In the example below, a token went to experts 2 and 7 during rollout. If training selects 2 and 8, the gradient goes to expert 8 even though it played no part in generating that token. Routing replay (R3) records those choices and reuses them in training.
 
 <RlLoopViz client:visible lang="en" />
 
-In a ten-turn conversation, sending the full history each turn sends the first turn’s expert IDs ten times. [Miles tells SGLang how many rows it already has](https://github.com/radixark/miles/pull/4035). In a [Terminal-Bench replay on the `sglang-miles` branch](https://github.com/sgl-project/sglang/pull/43947) with 96 trajectories and 1,076 turns, returning only new rows cut compressed routing data from **4.58 GB to 0.68 GB**. All 96 reconstructed records matched a full fetch.
+Each tool call extends the conversation. Both [Miles with SGLang](https://github.com/radixark/miles/pull/4035) and [vLLM](https://docs.vllm.ai/en/v0.35.0/training/rollout_artifacts/routed_experts/) can skip the routing records already returned. SGLang can also [sort and compress the expert IDs](https://github.com/sgl-project/sglang/blob/c1978789b7b3fab7b8184b93016ca7849d129aae/python/sglang/srt/state_capturer/routed_experts_codec.py#L1-L10) when replay needs only the set of experts.
 
-The other direction is weight sync. In the GLM-5 run each rollout GPU needed 1/64 of the routed expert weights. [Miles runs SGLang’s weight loader on the trainer](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59) to prepare each GPU’s shard and [writes it directly over RDMA](https://www.lmsys.org/blog/2026-04-29-p2p-update/). That saves the team from implementing SGLang’s sharding rules a second time.
+I replayed 64 three-turn trajectories from the 4B runs through Qwen3-30B-A3B on one B200. I checked for eight distinct expert IDs per token per layer. Across 192 matched inputs the incremental routing fields totaled **16.49 MB with SGLang (Triton) and 21.22 MB with vLLM**. Storing SGLang’s own IDs in vLLM’s NumPy format also took 21.22 MB. The **22.3% saving** applies only to the routing field.
 
-With 16 training nodes and 16 rollout nodes, [Miles measured](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) **58.30 s per GLM-5 update with NCCL broadcast and 8.48 s with P2P**. Both used SGLang. [vLLM 0.36 also supports sharded transfer](https://docs.vllm.ai/en/v0.36.0/training/weight_updates/engines/sharded_rdt/). My reason for choosing SGLang here is that Miles already implements both sides of these optimizations.
+Updated weights travel the other way. In a GLM-5 run, each rollout GPU needed only 1/64 of the routed expert weights. [Miles reuses SGLang’s weight loader](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59) to slice the weights on the training side and [send each shard directly to its GPU](https://www.lmsys.org/blog/2026-04-29-p2p-update/).
+
+With 16 training nodes and 16 rollout nodes, [Miles measured](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) **58.30 seconds per update with broadcast and 8.48 with P2P**. Both runs used SGLang. [vLLM also supports sharded transfer](https://docs.vllm.ai/en/v0.36.0/training/weight_updates/engines/sharded_rdt/). I choose SGLang + Miles for large MoE jobs because I can reuse the same sharding rules across training and inference when the parallel layout changes.
 
 ## Community and tooling
 
