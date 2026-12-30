@@ -81,69 +81,67 @@ Suppose the service requires P95 TTFT below 20 seconds and at least 250 tokens/s
 
 On 32 GB300s at 950 concurrent requests, P95 TTFT was 5.29 s for SGLang and 8.87 s for vLLM. Both passed. SGLang delivered 3.9% more tokens per GPU, but streamed 244 tokens/s per user against vLLM’s 267. **Only vLLM met both targets.**
 
-## Where SGLang is easier to extend
+## Extending the engine
 
-Consider a coding agent that reads several thousand lines of code and runs tests. While the tests run, other requests evict the code’s KV from GPU memory. The next turn includes the code and a short test report. If the engine can fetch the old KV from storage, only the report needs prefill. How does the scheduler know when to move that request up the queue?
+**SGLang’s scheduler can query new cache state without changing the worker protocol.** Suppose a coding agent’s KV cache is evicted during tests. Once the engine retrieves the code’s KV, only the test output needs prefill. When can the scheduler move that request up the queue?
 
-In a [unit test from SGLang PR #49649](https://github.com/sgl-project/sglang/pull/49649), request A has 4,608 tokens. The radix tree matches 512. HiCache has fetched enough KV from storage to cover the first 4,600 tokens, but the additional KV is still in a buffer outside the tree. Request B has 1,024 tokens and no cache hit.
+In a [unit test for SGLang PR #49649](https://github.com/sgl-project/sglang/pull/49649), request A has 4,608 tokens, with 512 hits in the radix tree. Request B has 1,024 tokens and no hits. Looking only at the tree leaves A with 4,096 tokens to process, so shortest-prefill-first picks B.
 
-Under shortest-prefill-first, checking only the tree puts B first because A appears to need 4,096 tokens of prefill. With HiCache’s `wait_complete` policy, the patch [checks for completed prefetches before sorting](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L657-L686). The cache reports a prefix of 4,600 tokens. **A needs only 8 more tokens, so it runs first.** The patch changed scheduling and cache code without changing the GPU worker or the attention kernel.
+HiCache has fetched more KV into a buffer outside the tree. With `wait_complete`, the patched scheduler [checks for completed prefetches before sorting](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L657-L686). It finds 4,600 hits for A. **Only eight tokens remain, so A goes first.** The patch touched the scheduler and cache, leaving the GPU worker and attention kernel unchanged.
 
-To see where the process boundary matters, suppose the policy also wants to know how many pages are left to load. With vLLM and LMCache, the scheduler [specifies what to fetch](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1855-L1876) and workers [report completed transfers by request ID](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1357-L1385). The completion list is enough to tell whether a transfer finished. To rank unfinished transfers by pages remaining, EngineCore would also need progress information from the workers.
+What if requests with fewer pages left got priority? With vLLM and LMCache, the scheduler [specifies what to load](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1855-L1876) and workers [report completed request IDs](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1357-L1385). EngineCore would need the workers to report progress as well.
 
-In SGLang the scheduler [writes the load ID into the batch](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler.py#L5114-L5120) and [the worker reads it directly](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L672-L677). The cache could expose the remaining page count through a local interface. To agree on the order, TP ranks could use the largest remaining count for each request. **This avoids changing a scheduler-to-worker message format.** If only the priority rule changes and the scheduler already has all its inputs, vLLM can keep the change in EngineCore.
+In SGLang, the scheduler [puts a load ID in the batch](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler.py#L5114-L5120) and [the worker reads it directly](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L672-L677). A local cache interface could expose progress. Ranks could agree on an order by taking the largest remaining page count per request across GPUs. If EngineCore has the data, only its policy needs to change.
 
-How much can the queue order change performance? In a [separate SGLang experiment](https://github.com/sgl-project/sglang/pull/35637), the authors replayed 400 coding-agent requests at 8.42 requests/s on DeepSeek-V4-Flash with eight B300s. UniBoost gives requests with less uncached work a head start while accounting for arrival order. It finished the trace in **323 seconds, 22% less than the 416 seconds** for first-come, first-served. The test used an early port of UniBoost to SGLang v0.5.13, with one run per policy and the same process layout.
+[A separate experiment](https://github.com/sgl-project/sglang/pull/35637) replayed 400 coding-agent requests at 8.42 requests/s on DeepSeek-V4-Flash with eight B300s. An early UniBoost port accounts for arrival order and uncached tokens to favor shorter jobs. It **cut total time by 22%, from 416 to 323 seconds** versus first-come, first-served. Both policies ran once with the same process layout on SGLang v0.5.13.
 
 ### How much of a shared prefix can the GPU reuse?
 
-SGLang’s RadixAttention follows a token sequence down a radix tree to find the longest matching prefix. vLLM’s automatic prefix caching (APC) looks up complete KV blocks by hash. Each block’s hash includes the preceding context. A line of code that appears after two different prompts therefore has different cache keys.
+SGLang’s RadixAttention finds the longest matching prefix in a radix tree. vLLM’s automatic prefix caching (APC) looks up complete KV blocks by hash. Each hash includes the preceding context.
 
-The page or block size also limits reuse. In the full-attention example below, two 36-token prompts share their first 22 tokens. With one token per page, SGLang can reuse all 22. With 16 tokens per block, vLLM can reuse 16. Set SGLang’s page size to 16 as well. **Both engines now recompute the same six shared tokens.**
+In the full-attention example, two 36-token prompts share 22 tokens. SGLang reuses all 22 with one token per page. vLLM reuses 16 with 16-token blocks. Set SGLang’s page size to 16 and **both engines recompute six shared tokens**.
 
 <PrefixCacheViz client:visible lang="en" />
 
-Now let the agent spend a minute running tests. A least-recently-used policy may evict its prefix before it returns. SGLang’s Unified Radix Cache can track which prefixes belong to active sessions. It prefers to evict unreferenced entries first and can still reclaim an active session’s cache under pressure.
+While the agent runs tests, a least-recently-used (LRU) policy can evict its KV. SGLang’s Unified Radix Cache evicts unreferenced prefixes first but can reclaim active sessions’ KV under pressure.
 
-In [SGLang’s SWE-bench replay](https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/), Qwen3.5-397B-A17B ran with tensor parallelism of 8, HiCache and a batch size of 64. Switching from HiRadixCache with LRU to Unified Radix Cache with session tracking took the combined GPU and host hit rate from **about 58% to 67%**. TTFT fell **16.6%**. The experiment changed both the cache implementation and the eviction policy, so it measures their combined effect.
+A [SWE-bench replay](https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/) used Qwen3.5-397B-A17B with HiCache, TP = 8 and batch size 64. Switching from HiRadixCache with LRU to Unified Radix Cache with session tracking raised the combined GPU and host hit rate **from about 58% to 67%**. Together, the cache and eviction changes **cut time to first token by 16.6%**.
 
-## Why SGLang and Miles fit large-scale MoE training
+## Training and inference
 
-For large-scale MoE reinforcement learning, **Miles reuses SGLang’s routing records and weight loader**. During training, each token can go back to the experts that processed it during rollout. After an update, Miles uses the inference engine’s sharding rules to send each GPU the weights it needs.The first constraint, though, is how long the trainer waits for a batch of samples.
+For large-scale MoE reinforcement learning, **Miles reuses SGLang’s routing records and weight loader**. Each token goes back to the experts that handled it during rollout. After each update, Miles shards weights according to the inference engine’s layout.
 
-### Can the trainer start while an agent is still running tests?
+### Can training start while an agent is still running tests?
 
-In the [Miles v0.1 run with GLM-5.2](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#example-training-glm-52-on-terminal-use-tasks-with-64-nvidia-gb300-gpus), 32 GB300s ran coding agents with SGLang and another 32 trained the model. If the whole batch has to finish together, one slow test suite can leave all 32 training GPUs waiting.
+In a [GLM-5.2 coding run](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#example-training-glm-52-on-terminal-use-tasks-with-64-nvidia-gb300-gpus), Miles used 32 GB300s for SGLang rollout and another 32 for training. With synchronous batches, one slow test suite could leave all 32 training GPUs waiting.
 
-Miles [schedules individual trajectories](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#fast-agentic-rollout-by-sglang). As soon as one finishes, another can take its slot. The trainer draws complete groups of samples from a buffer. Once it has enough groups, it can start an update while the slow agent is still running.
+Miles [schedules individual trajectories](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#fast-agentic-rollout-by-sglang). When an agent finishes, another takes its slot. Complete groups of answers to the same prompt enter a buffer. Training starts as soon as enough groups are ready.
 
-When the agent returns, the SGLang router sends it back to the same engine and, with DP attention, the same data-parallel rank so it can reuse the KV cache. New sessions go to the least busy rank.
+SGLang routes returning sessions to the same engine and, with DP Attention, the same data-parallel rank to reuse cached KV. New sessions go to the least busy rank.
 
-The run covered 100 rollout steps. Each training step took **about 4.5 minutes** and the **prefix cache hit rate was 96%**. With asynchronous rollout, the trainer can update the model while an agent is still running tests. In this run, rollout weights trailed the trainer by **1.7 steps on average**.
+Over 100 rollout steps, **the prefix cache hit rate reached 96% and each training step took about 4.5 minutes**. As training continued during rollout, the weights used for sampling lagged the trainer by **1.7 steps on average**.
 
-### How much does it cost to remember which experts ran?
+### What does it cost to record expert choices?
 
-Even with identical weights, a different batch shape or kernel can tip a close routing decision. In the diagram, rollout picked experts 2 and 7. When the trainer recomputes the token’s log probability, it picks 2 and 8. Expert 8 now gets a gradient for a token it never saw during rollout. Rollout Routing Replay (R3) records the original choices at each MoE layer and reuses them during training.
+Even with identical weights, a different batch shape or kernel can flip a close routing decision. Rollout picked experts 2 and 7 in the diagram. Training picked 2 and 8, sending gradients to an expert that never saw this token during rollout. Rollout Routing Replay (R3) records each layer’s choices and reuses them during training.
 
 <RlLoopViz client:visible lang="en" />
 
-[Table 2 of the R3 paper](https://arxiv.org/pdf/2510.11370#page=11) reports results for Qwen3-30B-A3B trained on R2E-Gym-Lite. Plain GRPO collapsed around step 90. With replay, training stayed stable and the SWE-bench Verified score rose from **31.80 to 38.60**. [verl also supports R3 with vLLM](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82).
+[Table 2 of the R3 paper](https://arxiv.org/pdf/2510.11370#page=11) shows that GRPO training on R2E-Gym-Lite with Qwen3-30B-A3B collapsed around step 90. Replay kept training stable and raised the SWE-bench Verified score **from 31.80 to 38.60**. [verl also supports R3 with vLLM](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82).
 
-In a ten-turn conversation, sending the full routing history on every turn transmits the first turn’s expert IDs ten times. [Miles tells SGLang how much history it already has](https://github.com/radixark/miles/pull/4035), so SGLang sends only the new rows. [SGLang’s `sglang-miles` branch](https://github.com/sgl-project/sglang/pull/43947) also supports zstd compression. Qwen3-30B-A3B has 128 experts, so each ID fits in one byte instead of four before compression.
+Sending the full history over ten turns transmits the first turn’s expert IDs ten times. [Miles reports how much history it has](https://github.com/radixark/miles/pull/4035) and SGLang sends only new rows. Miles keeps the original choices even if [recomputing evicted KV changes the routing](https://github.com/radixark/miles/pull/3307).
 
-If SGLang evicts the KV cache and [runs prefill again](https://github.com/radixark/miles/pull/3307), it may select different experts for earlier tokens. Miles keeps the original expert IDs so the trainer can replay the choices made during generation.
+Qwen3-30B-A3B has 128 experts. SGLang’s `sglang-miles` branch can pack each four-byte ID into one byte before applying zstd compression.
 
-The SGLang benchmark covers a Terminal-Bench replay on eight H200s. Qwen3-30B-A3B generated **96 trajectories over 1,076 turns**. An earlier run of the same workload on the same hardware sent 35.2 GB of routing data. Compressing the full history brought that to 4.58 GB. Sending only new rows brought it to **0.68 GB**. The reconstructed expert choices matched a full fetch on all 96 trajectories.
-
-Together, compression and incremental transfers reduced routing traffic by **98%**. With both optimizations enabled, rollout took **369.1 seconds with replay and 369.6 seconds without it**.
+[In SGLang’s benchmark on eight H200s](https://github.com/sgl-project/sglang/pull/43947), Qwen3-30B-A3B ran 96 Terminal-Bench trajectories over 1,076 turns. Routing traffic fell from 35.2 GB in an earlier run to 4.58 GB with compression and **0.68 GB with incremental transfers, a 98% reduction overall**. All 96 histories matched a full fetch. Rollout took **369.1 seconds with replay and 369.6 seconds without it**.
 
 ### Why broadcast every expert to every GPU?
 
-In a separate GLM-5 run, Miles split experts across 16 ranks for training and 64 for rollout. With an even split, each rollout rank needs just **1/64 of the routed expert weights**. With NCCL broadcast, it receives all of them and keeps its share.
+For GLM-5, Miles split experts across 16 training ranks and 64 rollout ranks. With an even split, each rollout rank needs **1/64 of the routed expert weights** but receives them all via NCCL broadcast.
 
-[Miles’ point-to-point transfer](https://www.lmsys.org/blog/2026-04-29-p2p-update/) uses **SGLang’s own weight loader on the training side**. Miles queries the rollout engines for their parallel layout and GPU buffer addresses. The loader prepares the right shard for each destination. Multiple training ranks then write their shards directly over RDMA. Miles still has to gather and convert weights, but it can discard the redundant copies before they cross the network.
+[Miles’ point-to-point transfer (P2P)](https://www.lmsys.org/blog/2026-04-29-p2p-update/) queries each GPU’s parallel layout and destination address. On the training side, **SGLang’s weight loader** prepares exactly the shard each GPU needs. Training ranks then write their shards in parallel over RDMA. This avoids redundant transfers and keeps the sharding rules in one place.
 
-[The timings](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) cover one weight update on H100 80 GB clusters, averaged over steps 3–12 with 1 GB buckets. The clock starts after generation pauses, excluding the time to drain requests. Node counts show training plus rollout.
+[Miles measured](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) updates on 80 GB H100s with 1 GB buckets, averaging steps 3–12 and excluding request draining. Node counts list training plus rollout.
 
 | Model | Nodes | NCCL | P2P |
 | --- | ---: | ---: | ---: |
@@ -151,11 +149,9 @@ In a separate GLM-5 run, Miles split experts across 16 ranks for training and 64
 | GLM-5 | 16 + 16 | 58.30 s | 8.48 s |
 | Kimi-K2 | 32 + 32 | 53.28 s | 7.23 s |
 
-Broadcast won on the smallest setup. On GLM-5, P2P cut **nearly 50 seconds** from each update. Kimi-K2 used a requantized checkpoint and the P2P time includes GPU postprocessing.
+Both columns used SGLang for rollout. Broadcast won with one node per side. P2P saved **nearly 50 seconds** per GLM-5 update. Kimi-K2 used a requantized checkpoint and its P2P time includes GPU postprocessing.
 
-Both methods used SGLang for rollout. The 50 seconds measure the savings from changing how Miles transfers weights. Because Miles uses SGLang’s weight loader, changing the degree of expert parallelism for rollout does not require a second implementation of the sharding rules in the trainer.
-
-## Where vLLM’s wider ecosystem helps
+## Community and tooling
 
 With vLLM’s wider ecosystem, it’s often easier to find a working configuration for a local experiment. In [TRL’s GRPO trainer](https://huggingface.co/docs/trl/en/vllm_integration), setting `use_vllm=True` and `vllm_mode="colocate"` runs vLLM inside the training process. Training and generation share GPU memory, so a local experiment needs no separate rollout server.
 
