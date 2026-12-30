@@ -39,7 +39,23 @@ import InferenceXBenchViz from "../../../viz/sglang-vs-vllm/InferenceXBenchViz";
 
 代价是**每个 rank 都得选出相同的请求，顺序也得一致**。比如预取 KV 时，一张卡已经超时，其他卡还在等。各自按本地时钟做决定，就可能排出不同的 batch。SGLang 的 Unified Radix Cache 启用超时策略后，会[汇总各个 rank 的超时判断](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/mem_cache/unified_radix_cache.py#L3021-L3049)。只要有一个超时，整个 TP 组就一起停止等待这次预取。
 
-实际跑起来，调度和下发结果要花多久？[一项针对 vLLM V1 的实验](https://arxiv.org/html/2603.22774v3#S5.F12)用 4 张 H100 跑 Llama 3.1 8B，用 8 张跑 70B。在不同配置下，CPU 调度、发送和接收结果三项加起来，每个 decode 步平均花 **2 到 16 毫秒**。加入后台请求、CPU 资源紧张时，升到 **46 到 73 毫秒**。其中包括 Worker 等待下一轮调度的时间。即使省去跨进程传输，也不能把这段等待全部省掉。
+两个 rank 各做一遍调度，用户要多等多久才能看到下一个 token？我用同一台机器上的两张 H200 [测了两个引擎](../../benchmarks/sglang-vs-vllm-tp2.json)，模型是 Qwen3-8B（BF16，TP = 2）。每次只发一个请求，输入 1,024 个 token，生成 128 个。SGLang 的两个 rank 各调度了 128 次，vLLM 的 EngineCore 总共调度了 128 次。
+
+为了模拟更复杂的调度策略，我让每个调度线程选好 batch 后额外占用一段 CPU 时间。服务端可用 12 个 CPU 核。下表是首个 token 之后的平均生成间隔（TPOT），每档测 9 个请求，取中位数。
+
+| 每次调度额外用时 | SGLang TPOT | vLLM TPOT |
+| --- | ---: | ---: |
+| 0 ms | 3.423 ms | 3.727 ms |
+| 0.5 ms | 3.423 ms | 3.723 ms |
+| 4 ms | 6.028 ms | 4.456 ms |
+
+每次调度多花 0.5 ms，SGLang 两个 rank 每步合计多用约 1 ms 的 CPU 时间，vLLM 多用约 0.5 ms。**两边的出词间隔却几乎没变。** 两个 rank 可以并行调度，GPU 跑上一批时，CPU 就能准备下一批。把每次调度的额外开销加到 4 ms，SGLang 的出词间隔比原来增加了 2.61 ms，vLLM 增加了 0.73 ms。
+
+接着，我去掉人为增加的开销，把服务端可用的 CPU 从 12 核减到 2 核，每档测 6 个请求。在 vLLM 里，从 EngineCore 开始发送计划到两个 Worker 都取出计划，耗时中位数从 **70 μs 增至 1.94 ms**。其中也包括 Worker 等待 CPU 的时间。
+
+SGLang 在进程内直接传递 batch。从选好 batch 到调用 `run_batch`，耗时中位数一直在 **6 μs** 左右。变化大的是两个 rank 完成调度的时间差，中位数从 **16.5 μs 增至 292 μs**。到了下一次集合通信，先到的 rank 仍要等另一个。
+
+从 12 核减到 2 核，**SGLang 的 TPOT 从 3.42 ms 增至 3.90 ms，vLLM 从 3.73 ms 增至 4.29 ms**。以 vLLM 为例，下发计划多花了约 1.87 ms，出词间隔却只增加了 0.57 ms。下发下一批计划时，GPU 还可以继续算上一批。
 
 ### 多卡推理的吞吐和延迟
 
