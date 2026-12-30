@@ -79,55 +79,54 @@ DeepSeek-V4.1-Flash 的 4 组里，SGLang 的三项指标都更好。MiniMax-M3.
 
 那么，在跑分上互相你追我赶的情况下，作为开发者我们会如何选择推理引擎呢？接下来我会从：**二次开发接受度，训推生态，社区广度三个方面对二者进行锐评与对比。**
 
-## 二次开发接受度
+## 从代码架构看二次开发
 
-### 试新的采样规则，模型只加载一次
+假设同一个 batch 里有两个请求，用同一套 LoRA 权重。A 想把 LoRA 的作用减半，B 保持原样。给请求加个系数 `lora_scale`，A 填 0.5，B 填 1。下一轮 A 结束，B 从第二行移到第一行，怎么保证前向计算拿到的系数也跟着换？
 
-用 SGLang 跑 [DeepSeek-R1](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/docs/cookbook/autoregressive/DeepSeek/DeepSeek-R1.mdx#L346-L373)，把思考预算设成 512 个 token。按示例里的采样规则，模型一用完预算，采样器就会[强制它结束思考](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/sampling/custom_logit_processor.py#L153-L169)。如果想让模型自己提前收尾，可以试试从第 400 个 token 开始，逐步调高思考结束符的分数。
+先看两边怎么传 LoRA 编号。SGLang 0.5.20 的 [ScheduleBatch 里存着请求对象](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/schedule_batch.py#L2258-L2264)。调度器把它[直接传给同进程的 Worker](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L4317-L4323)，Worker 用它构造 [ForwardBatch](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/tp_worker.py#L603-L613)。[取出这一批请求的 LoRA 编号](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/model_executor/forward_batch_info.py#L849-L861)只要一行。
 
-在可信的测试环境里，SGLang 开启自定义采样后，**新写的 Python 采样逻辑可以随请求一起发给引擎**。采样器[按规则给请求分组](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/sampling/sampling_batch_info.py#L177-L200)，每条规则只处理对应请求的 logits。
+`lora_ids = [req.lora_id for req in batch.reqs]`
 
-[vLLM V1 在启动时加载自定义采样器](https://docs.vllm.ai/en/latest/features/custom_logitsprocs/)。把预算从 512 改成 768，两边都能按请求传参。两种规则事先都写好了，vLLM 也能切换。假如实验做到一半又写了第三种规则，vLLM 要重启引擎加载新实现，**SGLang 下一条请求就能试**。
+在旁边按同样的顺序读 `req.lora_scale`，B 的编号和系数就一起排到了第一行。SGLang 以前也要把编号[抄进一个中间对象](https://github.com/sgl-project/sglang/blob/b3803164cb422bbcbd2bf8db03149c0207120bc5/python/sglang/srt/managers/schedule_batch.py#L2555-L2585)。[PR #25516](https://github.com/sgl-project/sglang/pull/25516) 删掉了这一层 `ModelWorkerBatch`，前向可以直接读调度器手里的请求。
 
-### 改调度策略，哪些代码可以不动？
+vLLM 0.29.0 用多进程执行时，EngineCore 和 GPU Worker 各自保存请求状态。请求第一次上卡，[调度器把 LoRA 信息放进 `NewRequestData`](https://docs.vllm.ai/en/v0.29.0/api/vllm/v1/core/sched/scheduler/) 发给 Worker。[Worker 按请求 ID 存下来](https://docs.vllm.ai/en/v0.29.0/api/vllm/v1/worker/gpu_model_runner/)，后面每步只传变化的部分，固定的 LoRA 信息传一次就够了。
 
-按剩余 prefill 量从小到大调度时，有些本该先跑的请求一直在排队。原因是 HiCache 已经把 KV 从存储取回来了，数据还在缓冲区里。调度器只查基数树，高估了这些请求还要算多少。
+在 vLLM 里，这个系数可以跟 LoRA 编号一起发，Worker 收到后要保留它，直到请求结束。**改动经常横跨调度和模型前向时，我会选 SGLang。只要字段已经在调度器的请求对象里，传给 Worker 这一步就不用再改消息格式，也不用在两边维护同一份状态。** 让计算用上这个系数、避免不同系数的请求误用同一份 KV，两边都得做。
 
-[SGLang PR #49649](https://github.com/sgl-project/sglang/pull/49649) 让调度器在排序前[向本地缓存查询已取回的前缀长度](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L657-L686)，把缓冲区里的 KV 也算进去。这个 PR 改了 5 个运行时文件和 4 个测试文件。运行时的改动都在调度和缓存模块，**Worker 和它接收的 batch 格式都没变**。
-
-[CPU 单测](https://github.com/sgl-project/sglang/blob/25363debb81e827c292225f6fc22c1ee648a98ec/test/registered/unit/managers/test_schedule_policy.py#L233-L253)模拟了一次缓存命中。原本还要算 4,096 个 token 的请求，现在只剩 8 个，应该排到还要算 1,024 个的请求前面。这个测试不用启动推理服务。上多卡后，再验证各个 rank 选出的 batch 是否一致。
-
-用队列里已有的信息给请求排序，vLLM 改 EngineCore 也很方便。如果想让只差几页 KV 就加载完的请求先跑，就得先拿到每个请求的加载进度。vLLM 接入 LMCache 时，[Worker 回报的完成名单](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1357-L1385)里没有剩余页数，得把这个新字段传回 EngineCore。SGLang 的调度器和 Worker 在同一进程，给本地缓存加个查询方法就能读到进度，**省掉了跨进程接口的改动**。
+共享对象也有代价。投机解码时，前向过程会临时改写 batch 里的 token ID 和序列长度。为了让调度器下一轮读到正确的值，SGLang 要[保存和恢复这些字段](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L4201-L4225)。
 
 ## 训推生态
 
-**用 Miles 做大规模 MoE 强化学习，我会选 SGLang。** 多轮对话里，SGLang 知道 Miles 已经收到了哪些路由记录，旧的不用重传。更新权重时，Miles 知道每张推理卡负责哪些专家，只给它发需要的那份。
+### 在 verl 里只换采样引擎
 
-### 路由回放只传新增记录
+2026 年 12 月 30 日，我在同一台机器的 4 张 B200 上用 Qwen3-30B-A3B 跑了两次 GRPO。训练用 FSDP2，参数和优化器状态卸载到 CPU。采样复用这 4 张卡，BF16、TP = 4。两次用的题目和顺序相同，每步 16 道 GSM8K 题，每题采样 4 次，每次最多生成 256 个 token。[逐步数据和复现命令](../../benchmarks/sglang-vs-vllm-verl.json)。
 
-图里这个 token 在采样时走了 2 号和 7 号专家。训练时如果重新选了 2 号和 8 号，没参与这次采样的 8 号专家就收到了梯度。路由回放（R3）让训练端沿用采样时的选择。[verl 配 vLLM 也支持 R3](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82)。
+每组跑 12 步，取第 5 到 12 步的中位数。[采样](https://github.com/verl-project/verl/blob/e0760d7a8c6c0f69273753e645afab648b01bc01/verl/trainer/ppo/ray_trainer.py#L1508-L1518)包括引擎让出显存的时间，[权重同步](https://github.com/verl-project/verl/blob/e0760d7a8c6c0f69273753e645afab648b01bc01/verl/workers/engine_workers.py#L821-L877)包括恢复显存的时间。训练端在更新权重前重算每个生成 token 的 logprob，与采样时的值相减，[取绝对值再求平均](https://github.com/verl-project/verl/blob/e0760d7a8c6c0f69273753e645afab648b01bc01/verl/utils/debug/metrics.py#L85-L134)，得到每步的训推偏差。
+
+| 每步中位数 | SGLang 0.5.20 | vLLM 0.29.0 |
+| --- | ---: | ---: |
+| 采样 | 2.56 秒 | 2.23 秒 |
+| 训练端重算 logprob | 16.23 秒 | 16.31 秒 |
+| 训练端更新模型 | 20.75 秒 | 22.22 秒 |
+| 权重同步 | 11.56 秒 | 9.94 秒 |
+| 完整训练步 | 51.55 秒 | 51.20 秒 |
+| 训推偏差 | 0.0146 | 0.0153 |
+
+**8 个训练步里，vLLM 的采样都更快**，总输出也略多（102,933 对 102,178 个 token）。权重同步有 7 步更快。但这次用 vLLM 采样时，训练端更新模型花的时间更长。看完整训练步，两边的中位数只差 **0.7%**，其中 5 步 SGLang 用时更短。
+
+SGLang 的训推偏差略小。两边采样出的回答不同，更新后的权重也会不同。单机各跑一次，还看不出哪个引擎在大规模训练时更稳定。
+
+### 用 Miles 做大规模 MoE 训练，我为什么选 SGLang
+
+图里，采样时一个 token 走了 2 号和 7 号专家。训练时如果重新选了 2 号和 8 号，梯度就给了没参与采样的 8 号专家。路由回放（R3）让训练沿用采样时的选择。[verl 配 vLLM 也支持 R3](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82)。
 
 <RlLoopViz client:visible />
 
-一个 agent 跑了十轮，如果每轮都返回完整的路由记录，第一轮的专家编号就得传十次。[Miles 在请求里告诉 SGLang 已保存的行数](https://github.com/radixark/miles/pull/4035)，SGLang 从下一行开始返回。
+一个 agent 跑了十轮，第一轮的专家编号就可能传十次。[Miles 告诉 SGLang 已保存的行数](https://github.com/radixark/miles/pull/4035)，让它只返回新增记录。[`sglang-miles` 分支的实验](https://github.com/sgl-project/sglang/pull/43947)回放了 Terminal-Bench 的 96 条轨迹，共 1,076 轮。同样用 zstd 压缩，增量传输把路由数据从 **4.58 GB 降到 0.68 GB**，还原的记录逐条一致。
 
-[`sglang-miles` 分支的实验](https://github.com/sgl-project/sglang/pull/43947)用 8 张 H200 跑 Qwen3-30B-A3B，回放了 Terminal-Bench 的 96 条轨迹，共 1,076 轮。此前同配置下，全量传输的路由记录共 35.2 GB。用 zstd 压缩后降到 4.58 GB，**再改成只传新增记录，就只剩 0.68 GB**。逐条核对后，96 条轨迹拼回的路由记录都和全量记录一致。
+反过来，训练端往推理卡发权重时也有重复传输。以 GLM-5 为例，每张推理卡只需要 1/64 的路由专家权重。[Miles 在训练端复用 SGLang 的权重加载代码](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59)，切好每张卡需要的分片，再[通过 RDMA 直接写过去](https://www.lmsys.org/blog/2026-04-29-p2p-update/)。换并行配置时，不用再维护第二套权重切分规则。
 
-### 权重在训练端切好，每张推理卡只收自己那份
-
-Miles 跑 GLM-5 时，训练端的专家并行度是 16，采样端是 64。每张推理卡只需要 **1/64 的路由专家权重**。用 NCCL 广播，每张卡都要先收齐全部专家的权重，再取出自己那份。
-
-换成[点对点传输（P2P）](https://www.lmsys.org/blog/2026-04-29-p2p-update/)，Miles 在训练端调用 [SGLang 的权重加载代码](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59)，按目标卡的布局切好权重，再通过 RDMA 把每份直接写到对应的卡上。推理端怎么切，训练端就怎么发。Miles 不用单独维护一套专家切分规则。
-
-[Miles 实测](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results)的两组都用 SGLang 采样，硬件为 H100 80 GB，传输桶为 1 GB。表中是第 3 至 12 步的平均更新时间，不含暂停生成的等待时间。节点数为训练端 + 采样端。
-
-| 模型 | 节点数 | NCCL | P2P |
-| --- | ---: | ---: | ---: |
-| GLM-4.7-9B-Flash | 1 + 1 | 2.51 秒 | 4.23 秒 |
-| GLM-5 | 16 + 16 | 58.30 秒 | 8.48 秒 |
-| Kimi-K2 | 32 + 32 | 53.28 秒 | 7.23 秒 |
-
-**GLM-5 每次更新省了近 50 秒**。训练和采样各用一个节点的那组，广播反而更快。Kimi-K2 用了重新量化的 checkpoint，P2P 耗时包括 GPU 后处理。
+训练和采样各用 16 个节点时，[Miles 测得](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) GLM-5 每次权重更新从 NCCL 广播的 **58.30 秒降到 P2P 的 8.48 秒**。两组都用 SGLang。[vLLM 0.36 也支持分片传输](https://docs.vllm.ai/en/v0.36.0/training/weight_updates/engines/sharded_rdt/)。**我在 Miles 上选 SGLang，省的是自己对接增量路由、维护权重切分规则的工作。**
 
 ## 社区广度
 
