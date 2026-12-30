@@ -97,7 +97,9 @@ vLLM 0.29.0 用多进程执行时，EngineCore 和 GPU Worker 各自保存请求
 
 ## 训推生态
 
-2026 年 12 月 30 日，我用 SGLang + Miles 和 vLLM + [TRL](https://huggingface.co/docs/trl/v1.21.0/en/grpo_trainer) 跑了同样的 112 道 [HotpotQA](https://huggingface.co/datasets/hotpotqa/hotpot_qa) 多跳问答题。Qwen3-4B 从十篇文章中选一篇读，读完再选第二篇，最后回答。每步 GRPO 用 8 道题，每题采样 4 次。一张卡训练，另一张卡用更新后的权重采样。[逐步数据和复现脚本](../../benchmarks/sglang-vs-vllm-agent-rl.zip)。
+2026 年 12 月 30 日，我用 SGLang + Miles 和 vLLM + [TRL](https://huggingface.co/docs/trl/v1.21.0/en/grpo_trainer) 跑了同样的 112 道 [HotpotQA](https://huggingface.co/datasets/hotpotqa/hotpot_qa) 多跳问答题。Qwen3-4B 从十篇文章中选一篇读，读完再选第二篇，最后回答并标出依据。每步 GRPO 用 8 道题，每题采样 4 次。一张 H200 训练，另一张采样。
+
+下载[实验记录和复现脚本](../../benchmarks/sglang-vs-vllm-agent-rl.zip)，解压后运行 `python3 tables.py --zh` 就能核对下文的三张表。前两张用本次实测记录计算，第三张按 Miles 公开数据换算。
 
 ### 训练端能复现采样时的概率吗？
 
@@ -105,29 +107,16 @@ vLLM 0.29.0 用多进程执行时，EngineCore 和 GPU Worker 各自保存请求
 
 Miles 的 true on-policy 模式把训练端和 SGLang 的计算对齐，连 [Qwen3 最后一层 RMSNorm](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/fsdp_utils/models/qwen3.py#L23-L62) 也有专门的实现。vLLM 的 [batch-invariant 模式](https://docs.vllm.ai/en/v0.35.0/features/batch_invariance/)让同一个请求换个 batch 也能复现推理结果。它不约束训练端的计算，这里 TRL 用的是 PyTorch SDPA。
 
-两组各用两张 H200，要求答案附原文依据。换 3 个种子，各跑 14 步。按 [BF16 精度](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/data/rollout.py#L44-L50)比较两次 [logprob 的绝对差](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/loss/hub/losses.py#L354-L368)，只算模型生成的 token，先在每条轨迹内取平均，再对轨迹取平均。
+每个种子跑 14 步。更新权重前，按 [BF16 精度](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/data/rollout.py#L44-L50)比较采样和训练两次算出的 [logprob](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/loss/hub/losses.py#L354-L368)。先在每条轨迹内对生成 token 的绝对差取平均，再对轨迹取平均。工具返回的原文不计入。
 
 | 平均绝对差 | SGLang + Miles | vLLM + TRL |
 | --- | ---: | ---: |
 | 种子 1234 | 0 | 0.00724 |
 | 种子 2027 | 0 | 0.00645 |
 | 种子 7331 | 0 | 0.00714 |
+| 零偏差步数 | 42/42 | 0/42 |
 
-**SGLang + Miles 在记录精度下，42 步偏差都为零**，其中 23 步梯度非零。保留确定性推理和 FA3，关闭训推对齐配置，用第一个种子重跑，14 步都出现了偏差。这项结果只说明 Qwen3-4B 的概率对齐了，训练后的准确率要另测。
-
-### 一步训练要多久？
-
-在同一台机器的两张 B200 上，两边用常规配置，按选文和答案打分。从这批开始采样计时，到下批开始为止，包含工具调用、打分、训练和权重同步。每组 14 步，去掉两步预热，剩下 11 个完整间隔。
-
-| 每步中位数 | SGLang + Miles | vLLM + TRL |
-| --- | ---: | ---: |
-| 种子 1234 | 2.94 秒 | 2.06 秒 |
-| 种子 2027 | 3.05 秒 | 2.05 秒 |
-| 种子 7331 | 3.04 秒 | 2.03 秒 |
-
-**33 步里，vLLM + TRL 每步都更快**，包括两边梯度都非零的 16 步。vLLM 共生成 55,215 个 token，SGLang 生成 55,309 个。单看框架的权重同步调用，TRL 三组的中位数为 47～48 ms，Miles 为 116～119 ms。
-
-差距主要出在训练端。即使没开 CPU offload，[Miles 每步也会调用](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/train.py#L77-L83) `clear_memory()`，做 [GPU 同步、Python 垃圾回收和显存缓存清理](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/utils/memory_utils.py#L10-L16)。只跳过这次调用重跑，三组每步中位数分别缩短 **0.68、0.81、0.75 秒**，原来的差距缩小了约四分之三。
+**在记录精度下，SGLang + Miles 的 42 步偏差都为零**，其中 23 步梯度非零。用种子 1234 重跑时，我保留了确定性推理和 FA3，关掉训推对齐配置，14 步都出现了偏差。这项实验能验证更新前的概率是否对齐，训练后的准确率要另测。
 
 ### 大规模 MoE 训练，我为什么选 SGLang + Miles
 
@@ -137,11 +126,33 @@ Miles 的 true on-policy 模式把训练端和 SGLang 的计算对齐，连 [Qwe
 
 每次工具调用都会把对话拉长。[Miles + SGLang](https://github.com/radixark/miles/pull/4035) 和 [vLLM](https://docs.vllm.ai/en/v0.35.0/training/rollout_artifacts/routed_experts/) 都能跳过已经传回的路由记录。如果回放只需要知道选了哪些专家，SGLang 还可以把专家编号[排序后用 zstd 压缩](https://github.com/sgl-project/sglang/blob/c1978789b7b3fab7b8184b93016ca7849d129aae/python/sglang/srt/state_capturer/routed_experts_codec.py#L1-L10)。
 
-在同一张 B200 上，我用 Qwen3-30B-A3B 回放了 4B 模型的 64 条三轮轨迹。192 次输入逐条相同，每个 token 在每层都返回 8 个不同的专家编号。增量路由字段合计 **SGLang（Triton）16.49 MB，vLLM 21.22 MB**。把 SGLang 的同一批编号换成 vLLM 用的 NumPy 格式，也是 21.22 MB。**压缩让路由字段小了 22.3%。**
+我从前 32 道题中各取两条轨迹，分别来自种子 1234 和 2027。在同一张 B200 上，两套引擎用 Qwen3-30B-A3B 回放这 64 条轨迹。三轮共 192 对输入，逐条校验一致。下表只统计每轮新增专家编号经 Base64 编码后的字节数。
 
-权重更新时，数据反过来传。以 GLM-5 为例，每张采样卡只用到 1/64 的路由专家权重。[Miles 在训练端复用 SGLang 的权重加载代码](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59)，切好分片，[直接发给对应的 GPU](https://www.lmsys.org/blog/2026-04-29-p2p-update/)。
+| 路由字段（字节） | SGLang | vLLM |
+| --- | ---: | ---: |
+| 第一次选文 | 4,714,612 | 6,087,424 |
+| 第二次选文 | 4,163,476 | 5,376,768 |
+| 回答 | 7,609,816 | 9,757,440 |
+| 合计 | 16,487,904 | 21,221,632 |
 
-训练和采样各用 16 个节点，[Miles 测得](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results)每次更新用广播要 **58.30 秒**，用 P2P 要 **8.48 秒**。两组都用 SGLang。[vLLM 也支持分片传输](https://docs.vllm.ai/en/v0.36.0/training/weight_updates/engines/sharded_rdt/)。我选 SGLang + Miles 做大规模 MoE 后训练，主要因为换并行配置时，训推两端只需维护一套权重切分规则。
+SGLang 用的是 Triton 后端。两边每个 token 在每层都返回了 8 个不同的专家编号。把 SGLang 的同一批编号改存为 vLLM 用的 NumPy 格式，结果也是 21,221,632 字节。**排序和 zstd 压缩让这个字段缩小了 22.3%。**
+
+### 跨节点同步权重
+
+训练完一步，新权重要从训练端发回采样卡。下面这组 GLM-5 实验里，每张采样卡只用到 1/64 的路由专家权重。[Miles 在训练端复用 SGLang 的权重加载代码](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59)，切好分片，[直接写到对应的 GPU 上](https://www.lmsys.org/blog/2026-04-29-p2p-update/)。
+
+[Miles 在 H100 80GB 集群上测了六个完整模型](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results)。**两列都用 SGLang**，比较 NCCL 广播和 P2P 直传。表中节点数按单侧算，GLM-5 用了 16 个训练节点和 16 个采样节点。传输桶大小为 1 GB，表中耗时为第 3～12 步的平均单次更新时间。Kimi-K2 的 P2P 耗时包含重新量化。
+
+| 模型 | 节点数 | 广播 (s) | P2P (s) |
+| --- | ---: | ---: | ---: |
+| GLM-4.7-9B-Flash | 1 | 2.51 | 4.23 |
+| Qwen3-30B-A3B | 2 | 2.67 | 2.16 |
+| GLM-4.5-Air | 4 | 5.00 | 2.64 |
+| Qwen3-235B-A22B | 8 | 10.75 | 3.16 |
+| GLM-5 | 16 | 58.30 | 8.48 |
+| Kimi-K2 | 32 | 53.28 | 7.23 |
+
+GLM-5 每次更新用 P2P 能省 **49.82 秒**。换到 GLM-4.7-9B-Flash，广播反而更快。[vLLM 也支持分片传输](https://docs.vllm.ai/en/v0.36.0/training/weight_updates/engines/sharded_rdt/)。大规模 MoE 后训练我选 SGLang + Miles，主要因为换并行配置时，训推两端只需维护一套权重切分规则。
 
 ## 社区广度
 
