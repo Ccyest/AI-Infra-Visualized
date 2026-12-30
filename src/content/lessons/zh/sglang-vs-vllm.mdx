@@ -81,65 +81,45 @@ DeepSeek-V4.1-Flash 的 4 组里，SGLang 的三项指标都更好。MiniMax-M3.
 
 ## 二次开发接受度
 
-**调度策略要用到新的缓存信息时，SGLang 少改一层跨进程接口。** 比如一个 coding agent 跑完测试，代码的 KV 已被挤出显存。从外部存储取回 KV 后，下一轮只需对测试结果做 prefill。调度器什么时候能把这个长请求当成短请求？
+### 试新的采样规则，模型只加载一次
 
-[SGLang PR #49649 的单元测试](https://github.com/sgl-project/sglang/pull/49649)里，请求 A 有 4,608 个 token，基数树只命中 512 个。请求 B 有 1,024 个，完全没命中。如果只查基数树，A 还要算 4,096 个 token。按最短 prefill 优先的策略，B 先跑。
+用 SGLang 跑 [DeepSeek-R1](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/docs/cookbook/autoregressive/DeepSeek/DeepSeek-R1.mdx#L346-L373)，把思考预算设成 512 个 token。按示例里的采样规则，模型一用完预算，采样器就会[强制它结束思考](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/sampling/custom_logit_processor.py#L153-L169)。如果想让模型自己提前收尾，可以试试从第 400 个 token 开始，逐步调高思考结束符的分数。
 
-HiCache 刚取回的 KV 还在树外的缓冲区里。这个 PR 让调度器在 `wait_complete` 策略下[先查已完成的预取，再排序](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L657-L686)。A 实际命中 4,600 个 token，**只剩 8 个要算，排到了 B 前面**。改动只涉及调度和缓存，GPU Worker 和 Attention kernel 都不用动。
+在可信的测试环境里，SGLang 开启自定义采样后，**新写的 Python 采样逻辑可以随请求一起发给引擎**。采样器[按规则给请求分组](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/sampling/sampling_batch_info.py#L177-L200)，每条规则只处理对应请求的 logits。
 
-如果要按尚未加载的 KV 页数排序呢？vLLM 接入 LMCache 时，调度器[指定要加载的内容](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1855-L1876)，Worker [回报已完成的请求 ID](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1357-L1385)。要知道还差几页，Worker 得把进度也传回 EngineCore。
+[vLLM V1 在启动时加载自定义采样器](https://docs.vllm.ai/en/latest/features/custom_logitsprocs/)。把预算从 512 改成 768，两边都能按请求传参。两种规则事先都写好了，vLLM 也能切换。假如实验做到一半又写了第三种规则，vLLM 要重启引擎加载新实现，**SGLang 下一条请求就能试**。
 
-SGLang 的调度器把[加载编号写进 batch](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/scheduler.py#L5114-L5120)，[Worker 直接读取](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/tp_worker.py#L672-L677)。要试这条策略，可以扩展进程内的缓存接口。各个 rank 读出本地进度，按每个请求在各卡上剩余页数的最大值统一排序。如果只改优先级，所需信息又都在 EngineCore，vLLM 改一处就够了。
+### 改调度策略，哪些代码可以不动？
 
-[另一组实验](https://github.com/sgl-project/sglang/pull/35637)用 8 张 B300 跑 DeepSeek-V4-Flash，以每秒 8.42 个请求的速率回放 400 条 coding agent 请求。按到达顺序调度需要 416 秒。UniBoost 同时考虑到达时间和未命中的 token 数，让计算量小的请求适当提前，**总耗时降到 323 秒，缩短了 22%**。这是 SGLang v0.5.13 上的早期实现，两种策略各跑一次，进程布局相同。
+按剩余 prefill 量从小到大调度时，有些本该先跑的请求一直在排队。原因是 HiCache 已经把 KV 从存储取回来了，数据还在缓冲区里。调度器只查基数树，高估了这些请求还要算多少。
 
-### 共同前缀里有多少 KV 能复用？
+[SGLang PR #49649](https://github.com/sgl-project/sglang/pull/49649) 让调度器在排序前[向本地缓存查询已取回的前缀长度](https://github.com/sgl-project/sglang/blob/c9784ff0aa628cc59e2e91256f164fc58c2bd317/python/sglang/srt/managers/schedule_policy.py#L657-L686)，把缓冲区里的 KV 也算进去。这个 PR 改了 5 个运行时文件和 4 个测试文件。运行时的改动都在调度和缓存模块，**Worker 和它接收的 batch 格式都没变**。
 
-SGLang 的 RadixAttention 沿基数树找最长公共前缀。vLLM 的自动前缀缓存（APC）按完整 KV 块查哈希，哈希也包含前文信息。能复用多少还取决于页或块的大小。
+[CPU 单测](https://github.com/sgl-project/sglang/blob/25363debb81e827c292225f6fc22c1ee648a98ec/test/registered/unit/managers/test_schedule_policy.py#L233-L253)模拟了一次缓存命中。原本还要算 4,096 个 token 的请求，现在只剩 8 个，应该排到还要算 1,024 个的请求前面。这个测试不用启动推理服务。上多卡后，再验证各个 rank 选出的 batch 是否一致。
 
-图里用的是全注意力模型，两个请求各有 36 个 token，前 22 个相同。SGLang 每页放 1 个就能复用 22 个，vLLM 每块放 16 个只能复用 16 个。把 SGLang 的页大小也调到 16，**两边都得重算 6 个**。
-
-<PrefixCacheViz client:visible />
-
-agent 跑测试期间，按最近最少使用（LRU）淘汰可能会清掉代码的 KV。SGLang 的 Unified Radix Cache 跟踪活跃会话，优先淘汰没人引用的前缀。空间不足时，活跃会话的 KV 也可以回收。
-
-在 [SWE-bench 回放](https://www.lmsys.org/blog/2026-08-11-unified-radix-cache/)中，Qwen3.5-397B-A17B 开启 HiCache，TP = 8，batch size 为 64。从 HiRadixCache 加 LRU 换成带会话管理的 Unified Radix Cache，GPU 和主机内存合计命中率从约 **58% 升至 67%**，首 token 延迟（TTFT）**降低了 16.6%**。这是缓存实现和淘汰策略一起改的效果。
+用队列里已有的信息给请求排序，vLLM 改 EngineCore 也很方便。如果想让只差几页 KV 就加载完的请求先跑，就得先拿到每个请求的加载进度。vLLM 接入 LMCache 时，[Worker 回报的完成名单](https://github.com/LMCache/LMCache/blob/04f6f001c16428108db2de019562a505cfa61904/lmcache/integration/vllm/lmcache_mp_connector.py#L1357-L1385)里没有剩余页数，得把这个新字段传回 EngineCore。SGLang 的调度器和 Worker 在同一进程，给本地缓存加个查询方法就能读到进度，**省掉了跨进程接口的改动**。
 
 ## 训推生态
 
-做大规模 MoE 强化学习，**Miles 直接复用 SGLang 的路由记录和权重加载代码**。训练时能沿用采样时选中的专家，更新后也能按推理端的切分规则发送权重。
+**用 Miles 做大规模 MoE 强化学习，我会选 SGLang。** 多轮对话里，SGLang 知道 Miles 已经收到了哪些路由记录，旧的不用重传。更新权重时，Miles 知道每张推理卡负责哪些专家，只给它发需要的那份。
 
-### 一个 agent 还在跑测试，32 张训练卡都得等吗？
+### 路由回放只传新增记录
 
-[Miles 用 GLM-5.2 跑编程任务](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#example-training-glm-52-on-terminal-use-tasks-with-64-nvidia-gb300-gpus)时，32 张 GB300 用 SGLang 采样，另 32 张做训练。整批同步时，只要一个 agent 还在跑测试，训练卡就得等。
-
-Miles [按单条轨迹调度](https://www.lmsys.org/blog/2026-08-18-miles-v0-1/#fast-agentic-rollout-by-sglang)。一个 agent 结束，下一个马上补位。同一道题的回答凑齐一组就放进缓冲区。训练端拿够一批就可以更新，无需等最慢的 agent。
-
-测试结果回来后，SGLang 把会话送回原引擎。开启 DP Attention 时，还会送回原来的 DP rank，尽量复用上一轮的 KV。新会话优先分给负载最低的 rank。
-
-连续跑了 100 个采样步，**前缀缓存命中率为 96%，每个训练步约 4.5 分钟**。异步采样期间，训练端可能已经更新了几次权重。采样权重平均落后训练端 **1.7 步**。
-
-### 记下每个 token 走过的专家，要花多少时间？
-
-即使权重完全一样，batch 形状或 kernel 不同，也可能让分数接近的两个专家交换名次。图里，采样选了 2 号和 7 号专家，训练端重算这个 token 的概率时却选了 2 号和 8 号。没参与采样的 8 号专家收到了梯度。路由回放（R3）记下采样时每一层选中的专家，训练时沿用。
+图里这个 token 在采样时走了 2 号和 7 号专家。训练时如果重新选了 2 号和 8 号，没参与这次采样的 8 号专家就收到了梯度。路由回放（R3）让训练端沿用采样时的选择。[verl 配 vLLM 也支持 R3](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82)。
 
 <RlLoopViz client:visible />
 
-[R3 论文表 2](https://arxiv.org/pdf/2510.11370#page=11)中，Qwen3-30B-A3B 在 R2E-Gym-Lite 上用 GRPO 训练，约第 90 步崩溃。加上回放后训练保持稳定，SWE-bench Verified 得分从 **31.80 升至 38.60**。[verl 配 vLLM 也支持 R3](https://github.com/verl-project/verl/blob/8cbf2fe24c5eaf359170a88ca4c6ef715411b9d3/examples/router_replay/README.md#L67-L82)。
+一个 agent 跑了十轮，如果每轮都返回完整的路由记录，第一轮的专家编号就得传十次。[Miles 在请求里告诉 SGLang 已保存的行数](https://github.com/radixark/miles/pull/4035)，SGLang 从下一行开始返回。
 
-十轮对话里，如果每轮都传完整记录，第一轮的专家编号就得传十次。[Miles 告诉 SGLang 已保存的长度](https://github.com/radixark/miles/pull/4035)，每轮只取新增记录。即使 KV 被淘汰后[重新 prefill 选了别的专家](https://github.com/radixark/miles/pull/3307)，Miles 仍保留生成时的选择。
+[`sglang-miles` 分支的实验](https://github.com/sgl-project/sglang/pull/43947)用 8 张 H200 跑 Qwen3-30B-A3B，回放了 Terminal-Bench 的 96 条轨迹，共 1,076 轮。此前同配置下，全量传输的路由记录共 35.2 GB。用 zstd 压缩后降到 4.58 GB，**再改成只传新增记录，就只剩 0.68 GB**。逐条核对后，96 条轨迹拼回的路由记录都和全量记录一致。
 
-Qwen3-30B-A3B 有 128 个专家，一个字节就能存下一个编号。SGLang 的 `sglang-miles` 分支支持先把每个编号从 4 字节缩到 1 字节，再用 zstd 压缩。
+### 权重在训练端切好，每张推理卡只收自己那份
 
-[SGLang 的实测](https://github.com/sgl-project/sglang/pull/43947)用 8 张 H200 跑 Qwen3-30B-A3B，回放了 Terminal-Bench 的 96 条轨迹，共 1,076 轮对话。早先回放相同任务时，每轮都传完整记录，共 35.2 GB。压缩后降到 4.58 GB，再改成增量传输只剩 **0.68 GB，比最初少了 98%**。还原的专家编号与全量记录逐条一致。开启和关闭回放的采样耗时分别为 **369.1 秒和 369.6 秒**。
+Miles 跑 GLM-5 时，训练端的专家并行度是 16，采样端是 64。每张推理卡只需要 **1/64 的路由专家权重**。用 NCCL 广播，每张卡都要先收齐全部专家的权重，再取出自己那份。
 
-### 每张推理卡只用一部分专家，为什么要收下全部权重？
+换成[点对点传输（P2P）](https://www.lmsys.org/blog/2026-04-29-p2p-update/)，Miles 在训练端调用 [SGLang 的权重加载代码](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59)，按目标卡的布局切好权重，再通过 RDMA 把每份直接写到对应的卡上。推理端怎么切，训练端就怎么发。Miles 不用单独维护一套专家切分规则。
 
-在 GLM-5 实验里，训练端的专家并行度是 16，采样端是 64。均分后每张推理卡只需 **1/64 的路由专家权重**，用 NCCL 广播却要先收齐所有专家的权重。
-
-[Miles 的点对点传输（P2P）](https://www.lmsys.org/blog/2026-04-29-p2p-update/)先向推理引擎查询并行配置和目标显存地址，训练端再调用 **SGLang 的权重加载代码**，按每张卡的需要切好分片。多张训练卡可以同时通过 RDMA 写入各自的分片。这样既减少了重复传输，训练端也不用另写一套切分规则。
-
-[Miles 实测](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results)使用 H100 80 GB 和 1 GB 传输桶。表中为第 3 到 12 步的平均更新时间，不含排空请求的时间。节点数为训练端加采样端。
+[Miles 实测](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results)的两组都用 SGLang 采样，硬件为 H100 80 GB，传输桶为 1 GB。表中是第 3 至 12 步的平均更新时间，不含暂停生成的等待时间。节点数为训练端 + 采样端。
 
 | 模型 | 节点数 | NCCL | P2P |
 | --- | ---: | ---: | ---: |
@@ -147,7 +127,7 @@ Qwen3-30B-A3B 有 128 个专家，一个字节就能存下一个编号。SGLang 
 | GLM-5 | 16 + 16 | 58.30 秒 | 8.48 秒 |
 | Kimi-K2 | 32 + 32 | 53.28 秒 | 7.23 秒 |
 
-两列都用 SGLang 采样。训练和采样各用一个节点时，广播更快。GLM-5 换成 P2P 后每次更新省了近 **50 秒**。Kimi-K2 用了重新量化的 checkpoint，P2P 耗时包含 GPU 后处理。
+**GLM-5 每次更新省了近 50 秒**。训练和采样各用一个节点的那组，广播反而更快。Kimi-K2 用了重新量化的 checkpoint，P2P 耗时包括 GPU 后处理。
 
 ## 社区广度
 
