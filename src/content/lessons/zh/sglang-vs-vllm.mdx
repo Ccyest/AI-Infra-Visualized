@@ -81,7 +81,7 @@ DeepSeek-V4.1-Flash 的 4 组里，SGLang 的三项指标都更好。MiniMax-M3.
 
 ## 从代码架构看二次开发
 
-**SGLang 围绕 batch 组织代码，vLLM V1 把调度和执行拆成两层。** 在 SGLang 里，一个 rank 的调度器和 Worker 共用同一个 batch。vLLM 用多进程执行时，EngineCore 每轮下发计划，Worker 各自维护执行所需的状态。这个区别决定了做系统优化时，哪些信息可以直接用，哪些得跨进程传。
+SGLang 的调度器组好 batch，直接交给同一进程里的 Worker。vLLM V1 用多进程执行时，EngineCore 把计划发给各个 Worker，Worker 各自更新请求状态。假如调度器要根据 Worker 的传输进度决定下一批跑谁，代码要改在哪儿？
 
 import ModuleMap from "../../../viz/sglang-vs-vllm/ModuleMap";
 
@@ -98,27 +98,39 @@ import ModuleMap from "../../../viz/sglang-vs-vllm/ModuleMap";
 
 </details>
 
-前面 13 组跑分都把 prefill 和 decode 分开部署了。假设一个长请求刚做完 prefill，decode 卡上的空闲显存刚好能装下它的 KV。如果全部用来接收这批 KV，正在生成的请求就没地方写下一个 token 的 KV 了。
+### decode 卡什么时候该接下一个请求？
 
-SGLang 会先给[正在生成、排队和传输中的请求](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1632-L1645)预留空间，剩下的空间不够就[暂缓接收](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1302-L1325)。vLLM 也要先由 EngineCore [分配接收 KV 的空间](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L1069-L1090)，Worker 搬完数据并[上报完成](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2863-L2874)后，请求才能重新参与调度。
+前面 13 组跑分都把 prefill 和 decode 分开部署了。长请求刚做完 prefill，decode 卡就得给它的 KV 留出显存。要是把最后几个空闲块都用来接收这批 KV，正在生成的请求就没地方写下一个 token 的 KV 了。
 
-假设要给传输中的 KV 限流，剩余字节数超过上限时暂停接收新请求。两边的传输后端都得提供这个数字。**SGLang 的 [decode 调度器](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2535-L2565)可以直接查询[本地接收端](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2299-L2310)，再由各个 rank 汇总结果。** vLLM 则要让 Worker 通过 Connector 把这个新指标传回 EngineCore，由它统一决定。
+SGLang 先给[正在生成、排队和接收 KV 的请求](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1632-L1645)预留空间。剩下的显存放不下新请求，就[暂缓分配](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1302-L1325)。vLLM 由 EngineCore [分配显存块](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L1069-L1090)，等 Worker [上报传输完成](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2863-L2874)，请求才能重新参与调度。
 
-**要把调度、显存分配和数据传输放在一起优化，我会选 SGLang。** 如果只换传输库，vLLM 的接口就很方便。团队可以把 Connector 做成[独立的 Python 包](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/factory.py#L102-L114)，通过配置加载，无需改引擎源码。SGLang 也能换传输后端，Mooncake 和 NIXL 等后端在[引擎内注册](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L635-L698)。
+显存够，网络却已经跑满了怎么办？这时候再分配显存，分出去的块也只能空等数据。我想试一条规则，**只要有一张卡待接收的 KV 总量超过上限，就先不给新请求分配显存。**
+
+SGLang 的 [decode 调度器](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2535-L2565)可以直接查[本地接收端](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2299-L2310)。但 [`poll()` 只返回状态](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/base/conn.py#L233-L237)，刚开始传和只剩最后一块都叫「传输中」。我会给接收端加个计数器，记录还差多少字节。现在各个 rank 会[同步传输状态](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L230-L249)。要实现这条规则，还得在分配显存前算出每张卡待接收的总字节数，再跨 rank 取最大值。
+
+在 vLLM 里，计数器加在 Worker 端的 Connector 上，分配显存的 EngineCore 在另一个进程。我会把字节数放进 [Worker 已有的回传消息](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/worker/kv_connector_model_runner_mixin.py#L97-L104)，在[合并各个 Worker 的结果](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L150-L167)时取最大值，交给[调度器](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2895-L2915)。这样不用额外发 RPC，代价是调度器只能看到上次上报的值。
+
+比如上次上报时还超限，这会儿数据已经传完了。按上面的写法，EngineCore 得等下一次上报才会放行。**改这条限流策略，我会选 SGLang。** 我能在分配显存前直接查进度，省去改 Worker 回传接口的工作，代价是要跨 rank 汇总字节数。如果策略只看空闲块数，EngineCore 自己就有这个数。
+
+### 接入自研传输库
+
+切换已有的传输后端，两边改配置就行。接入自研传输库，差别在于新代码放哪儿。SGLang 0.5.20 的调度器把[配置里的名字](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L1459-L1462)转成[后端类型](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L596-L609)，再由 [`get_kv_class`](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L635-L698) 找到收发实现。Mooncake 和 NIXL 各有一个分支。沿这条路径加新后端，得在引擎里加类型和对应的分支。
+
+**如果只接自研传输库，我更喜欢 vLLM 的做法。** 按 Connector 接口写好收发逻辑，打成自己的 Python 包。配上 `kv_connector_module_path` 和类名，vLLM 就会[导入模块，按名字找到这个类](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/factory.py#L102-L114)。只要接口够用，升级引擎时就不用把注册后端的补丁再合一遍。
 
 ## 训推生态
 
-2026 年 12 月 30 日，我用 SGLang + Miles 和 vLLM + [TRL](https://huggingface.co/docs/trl/v1.21.0/en/grpo_trainer) 跑了同样的 112 道 [HotpotQA](https://huggingface.co/datasets/hotpotqa/hotpot_qa) 多跳问答题。Qwen3-4B 从十篇文章中选一篇读，读完再选第二篇，最后回答并标出依据。每步 GRPO 用 8 道题，每题采样 4 次。一张 H200 训练，另一张采样。
+2026 年 12 月 30 日，我用 SGLang + Miles 和 vLLM + [TRL](https://huggingface.co/docs/trl/v1.21.0/en/grpo_trainer) 跑了同样的 112 道 [HotpotQA](https://huggingface.co/datasets/hotpotqa/hotpot_qa) 多跳问答题。Qwen3-4B 从十篇文章里选一篇读，读完再选第二篇，最后回答并标出依据。每步 GRPO 用 8 道题，每题采样 4 次。一张 H200 训练，另一张采样。
 
-解压[实验记录和复现脚本](../../benchmarks/sglang-vs-vllm-agent-rl.zip)，运行 `python3 tables.py --zh` 可复现下文的表格。前两张表用的是本次实测记录，跨节点同步耗时来自 Miles 和 vLLM 的公开报告。
+解压[实验记录和复现脚本](../../benchmarks/sglang-vs-vllm-agent-rl.zip)，运行 `python3 tables.py --zh` 就能生成下文的表格。前两张表用的是我的实测数据。跨节点同步权重的耗时取自 Miles 和 vLLM 各自的报告。
 
-### 训练端能复现采样时的概率吗？
+### 训练端算出来的概率和采样时一样吗？
 
-假设模型选了第 7 篇。权重还没更新，训练端用相同的上下文重算选中「7」的概率。做重要性采样校正时，两次概率之比本应是 1。两边前向计算的舍入方式不同，就可能让比值偏离 1。
+假设模型选了第 7 篇文章。趁权重还没更新，让训练端用同样的上下文，再算一遍选中「7」的概率。做重要性采样校正时，两次概率之比应该是 1。哪怕只是前向计算时的舍入方式不同，比值也可能偏离 1。
 
-Miles 的 true on-policy 模式把训练端和 SGLang 的计算对齐，连 [Qwen3 最后一层 RMSNorm](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/fsdp_utils/models/qwen3.py#L23-L62) 也有专门的实现。vLLM 的 [batch-invariant 模式](https://docs.vllm.ai/en/v0.35.0/features/batch_invariance/)让同一个请求换个 batch 也能复现推理结果。它不约束训练端的计算，这里 TRL 用的是 PyTorch SDPA。
+Miles 的 true on-policy 模式把训练端的计算和 SGLang 对齐，连 [Qwen3 最后一层 RMSNorm](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/fsdp_utils/models/qwen3.py#L23-L62) 都有专门的实现。vLLM 的 [batch-invariant 模式](https://docs.vllm.ai/en/v0.35.0/features/batch_invariance/)让同一个请求换个 batch 也能复现推理结果。训练端怎么算仍由 TRL 决定，这次用的是 PyTorch SDPA。
 
-每个种子跑 14 步。更新权重前，按 [BF16 精度](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/data/rollout.py#L44-L50)比较采样和训练两次算出的 [logprob](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/loss/hub/losses.py#L354-L368)。先在每条轨迹内对生成 token 的绝对差取平均，再对轨迹取平均。工具返回的原文不计入。
+每个种子跑 14 步。每次更新权重前，我按 [BF16 精度](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/data/rollout.py#L44-L50)比较两边算出的 [logprob](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/loss/hub/losses.py#L354-L368)。先在每条轨迹里对生成 token 的绝对差取平均，再对所有轨迹取平均。工具返回的原文不算。
 
 | 平均绝对差 | SGLang + Miles | vLLM + TRL |
 | --- | ---: | ---: |
@@ -127,17 +139,17 @@ Miles 的 true on-policy 模式把训练端和 SGLang 的计算对齐，连 [Qwe
 | 种子 7331 | 0 | 0.00714 |
 | 零偏差步数 | 42/42 | 0/42 |
 
-**在记录精度下，SGLang + Miles 的 42 步偏差都为零**，其中 23 步梯度非零。用种子 1234 重跑时，我保留了确定性推理和 FA3，关掉训推对齐配置，14 步都出现了偏差。这项实验能验证更新前的概率是否对齐，训练后的准确率要另测。
+**按 BF16 精度比较，SGLang + Miles 的 42 步偏差都为零**，其中 23 步梯度非零。vLLM + TRL 的 42 步都测到了偏差。我用种子 1234 又跑了一遍 Miles，保留确定性推理和 FA3，关掉训推对齐配置。采样端记录 logprob 的精度也随之恢复默认。这次 14 步都出现了偏差。至于模型训完能不能多答对几道题，这个实验没测。
 
-### 大规模 MoE 训练，我为什么选 SGLang + Miles
+### 大规模 MoE 后训练，我为什么选 SGLang + Miles
 
-图里，采样时一个 token 走了 2 号和 7 号专家。训练时如果改选 2 号和 8 号，梯度就给了没参与这次计算的 8 号。路由回放（R3）把采样时的选择存下来，训练时沿用。
+图里这个 token 在采样时走了 2 号和 7 号专家。训练时如果改选 2 号和 8 号，8 号就会收到这个 token 的梯度，尽管采样时它根本没参与计算。路由回放（R3）把采样时选的专家记下来，训练时沿用。
 
 <RlLoopViz client:visible />
 
-每次工具调用都会把对话拉长。[Miles + SGLang](https://github.com/radixark/miles/pull/4035) 和 [vLLM](https://docs.vllm.ai/en/v0.35.0/training/rollout_artifacts/routed_experts/) 都能跳过已经传回的路由记录。如果回放只需要知道选了哪些专家，SGLang 还可以把专家编号[排序后用 zstd 压缩](https://github.com/sgl-project/sglang/blob/c1978789b7b3fab7b8184b93016ca7849d129aae/python/sglang/srt/state_capturer/routed_experts_codec.py#L1-L10)。
+每调一次工具，对话就长一截。[Miles + SGLang](https://github.com/radixark/miles/pull/4035) 和 [vLLM](https://docs.vllm.ai/en/v0.35.0/training/rollout_artifacts/routed_experts/) 都可以只传新增的路由记录。如果回放只关心选了哪些专家，不关心顺序，SGLang 还能把专家编号[排序后用 zstd 压缩](https://github.com/sgl-project/sglang/blob/c1978789b7b3fab7b8184b93016ca7849d129aae/python/sglang/srt/state_capturer/routed_experts_codec.py#L1-L10)。
 
-我从前 32 道题中各取两条轨迹，分别来自种子 1234 和 2027。在同一张 B200 上，两套引擎用 Qwen3-30B-A3B 回放这 64 条轨迹。三轮共 192 对输入，逐条校验一致。下表只统计每轮新增专家编号经 Base64 编码后的字节数。
+前 32 道题，每题取两条轨迹，分别来自种子 1234 和 2027。我用两个引擎在同一张 B200 上跑 Qwen3-30B-A3B，回放这 64 条轨迹。每条轨迹三轮，192 对输入逐一核对过，完全一致。下表只算每轮新增专家编号经 Base64 编码后的字节数。
 
 | 路由字段（字节） | SGLang | vLLM |
 | --- | ---: | ---: |
@@ -146,15 +158,15 @@ Miles 的 true on-policy 模式把训练端和 SGLang 的计算对齐，连 [Qwe
 | 回答 | 7,609,816 | 9,757,440 |
 | 合计 | 16,487,904 | 21,221,632 |
 
-SGLang 用的是 Triton 后端。两边每个 token 在每层都返回了 8 个不同的专家编号。把 SGLang 的同一批编号改存为 vLLM 用的 NumPy 格式，结果也是 21,221,632 字节。**排序和 zstd 压缩让这个字段缩小了 22.3%。**
+SGLang 用的是 Triton 后端。两边每个 token 在每层都返回了 8 个不同的专家编号。我把 SGLang 的同一批编号按 vLLM 用的 NumPy 格式存了一遍，结果也是 21,221,632 字节。**排序和 zstd 压缩让这个字段缩小了 22.3%。**
 
 ### 跨节点同步权重
 
-训练完一步，新权重要从训练端发回采样卡。下面这组 GLM-5 实验里，每张采样卡只用到 1/64 的路由专家权重。[Miles 在训练端复用 SGLang 的权重加载代码](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59)，切好分片，[直接写到对应的 GPU 上](https://www.lmsys.org/blog/2026-04-29-p2p-update/)。
+每训完一步，采样卡都得拿到新权重。下面这组 GLM-5 实验里，每张采样卡只用到 1/64 的路由专家权重。[Miles 在训练端复用 SGLang 的权重加载代码](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59)，把权重切好，[直接写到对应的 GPU 上](https://www.lmsys.org/blog/2026-04-29-p2p-update/)。
 
-[vLLM 的 Ray Direct Transport（RDT）方案](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer)在启动时记录每个 Worker 怎么切分权重。同步时，训练端照着这份记录切好权重，Worker 只拉取自己需要的分片。
+[vLLM 的 Ray Direct Transport（RDT）方案](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer)在启动时记录每个 Worker 怎么切分权重。同步时，训练端照着记录切好权重，Worker 只拉取自己需要的分片。
 
-[Miles](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) 和 [vLLM](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer) 都用 H100，耗时单位为秒，节点数按「训练 + 采样」列出。每行对比 NCCL 广播和分片传输，SGLang 用 Miles P2P，vLLM 用 RDT。vLLM 没有公布 Kimi-K2 的广播耗时。
+[Miles](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) 和 [vLLM](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer) 都用 H100。表里列的是同步一次权重的耗时，单位为秒。节点数按「训练 + 采样」列出。广播用 NCCL。分片传输这一列，SGLang 用 Miles P2P，vLLM 用 RDT。vLLM 没公布 Kimi-K2 的广播耗时。
 
 <div class="svv-weight-sync">
 
@@ -173,13 +185,13 @@ SGLang 用的是 Triton 后端。两边每个 token 在每层都返回了 8 个�
 
 GLM-5 用 Miles P2P 每次更新省了 **49.82 秒**，GLM-4.7-9B-Flash 则是广播更快。换成 Qwen3-235B-A22B，两套方案的分片传输都比各自的广播快。
 
-**同一行的两种传输方式可以直接比，跨引擎则要看配置。** 跑 Qwen3 时，Miles 用的节点数是 vLLM 的四倍。跑 Kimi-K2 时，Miles 用了 32 个采样节点，7.23 秒包含重新量化。vLLM 用了 16 个采样节点，传的是 BF16 权重，耗时 7.53 秒。
+Kimi-K2 的 7.23 秒和 7.53 秒能直接比吗？Miles 用了 32 个采样节点，7.23 秒里还算上了重新量化。vLLM 用了 16 个采样节点，传的是 BF16 权重。跑 Qwen3-235B-A22B 时，Miles 用的节点数是 vLLM 的四倍。要看分片传输省了多少时间，得跟同一行的广播耗时比。
 
 ## 社区广度
 
-**vLLM 的生态优势在本地工具里最明显。** 表中前七个项目都单列了 vLLM，只有 OpenClaw 单列了 SGLang。比如 [OpenCode](https://opencode.ai/docs/models/) 能在默认地址自动发现 vLLM。接入 SGLang 时，手动填入 [OpenAI 兼容接口](https://docs.sglang.io/basic_usage/openai_api_completions.html)的地址即可。
+在本地用 [OpenCode](https://opencode.ai/docs/models/)，vLLM 跑在默认地址上，OpenCode 就能自动发现它。换成 SGLang，手动填一下 [OpenAI 兼容接口](https://docs.sglang.io/basic_usage/openai_api_completions.html)的地址也能用。
 
-截至 2026 年 12 月 30 日，✓ 表示链接指向的目录、文档或规则明确列出了该引擎，— 表示在这个入口没找到。最后一行是比赛规则，单独列出，不计入统计。
+我在 2026 年 12 月 30 日核对了下面这些入口。✓ 表示页面上明确列出了这个引擎，— 表示在这个入口没找到。最后一行是比赛规则，不计入统计。
 
 <div class="svv-ecosystem">
 
@@ -201,6 +213,6 @@ GLM-5 用 Miles P2P 每次更新省了 **49.82 秒**，GLM-4.7-9B-Flash 则是�
 
 </div>
 
-从 ms-swift 到 NVIDIA Dynamo，**五个推理和部署入口都列出了两个引擎**。合计这 12 个样本，vLLM 出现了 12 次，SGLang 6 次。
+差距集中在前七个工具里。七个都列了 vLLM，只有 OpenClaw 列了 SGLang。从 ms-swift 到 NVIDIA Dynamo，五个推理和部署入口都列出了两个引擎。合计这 12 个样本，vLLM 占 12 个，SGLang 占 6 个。
 
 本地复现实验，项目已经给了能跑的 vLLM 配置，沿用它最省事。**做推理系统优化和大规模 MoE 后训练，我会明确选 SGLang。**

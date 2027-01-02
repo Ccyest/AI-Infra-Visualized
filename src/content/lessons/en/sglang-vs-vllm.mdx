@@ -83,7 +83,7 @@ On 32 GB300s at 950 concurrent requests, P95 TTFT was 5.29 s for SGLang and 8.87
 
 ## How the architecture affects development
 
-**SGLang organizes its scheduler around the life of a batch. vLLM V1 puts an explicit interface between scheduling and execution.** In SGLang, a scheduler and its worker operate on the same batch within each rank. In vLLM’s multiprocess setup, workers maintain their own state and execute the plan sent by EngineCore.
+In SGLang, the scheduler hands its batch directly to a worker in the same TP rank process. In vLLM V1's multiprocess setup, EngineCore sends a plan to the workers. Each worker updates its own copy of the request state. That difference matters when a scheduling decision depends on something only the worker knows.
 
 import ModuleMap from "../../../viz/sglang-vs-vllm/ModuleMap";
 
@@ -100,27 +100,39 @@ import ModuleMap from "../../../viz/sglang-vs-vllm/ModuleMap";
 
 </details>
 
-All 13 benchmark pairs above ran prefill and decode on separate GPUs. Suppose a long prompt has just finished prefill. Its KV cache will fit on the decode GPU, but only just. If the transfer takes the last free blocks, where will the GPU write the next token for the requests already running?
+### When should the decode GPU accept another request?
 
-SGLang [reserves space for requests that are running, waiting or receiving KV](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1632-L1645) and [holds off on new transfers](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1302-L1325) if the remaining space is too small. In vLLM, EngineCore [allocates the destination blocks](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L1069-L1090). The worker loads the KV and [reports completion](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2863-L2874) before the request becomes eligible to run.
+All 13 benchmark pairs above ran prefill and decode on separate GPUs. The decode GPU has to reserve space before the prompt KV arrives. A long transfer can tie up the last free blocks while requests already running on that GPU still need space for their next tokens.
 
-Now suppose we want to limit new transfers when too many bytes are still in flight. Both engines need the transport to expose that count. **In SGLang, the [decode scheduler](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2535-L2565) can query the [local receivers](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2299-L2310) directly.** The TP ranks need to agree on the result. In vLLM, the worker side of the connector has to send the new measurement back to EngineCore, which makes a single decision for the group.
+SGLang [counts requests that are running, queued or receiving KV](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1632-L1645) and reserves room for them to keep generating. If the new request won't fit, [it waits](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1302-L1325). In vLLM, EngineCore [allocates the destination blocks](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L1069-L1090). The request can run once the worker [reports that the transfer has finished](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2863-L2874).
 
-**I prefer SGLang when tuning scheduling, memory allocation and data movement together.** If the goal is to replace the transport and leave scheduling alone, vLLM can [load a connector from an external Python package](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/factory.py#L102-L114). A team can ship that connector independently. SGLang also supports multiple transports, with [Mooncake and NIXL registered in the engine](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L635-L698).
+If the network is busy, reserving more GPU memory just leaves it idle until the data arrives. Here's a rule I'd try. Stop reserving space for new requests whenever the outstanding bytes on any TP rank exceed a limit. Both backends would have to expose a byte count.
+
+In SGLang, the [decode scheduler](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2535-L2565) already [polls each local receiver](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2299-L2310). A transfer that just started and one with a single block left both [return the same `poll()` status](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/base/conn.py#L233-L237). I'd add a byte counter to each receiver. The ranks already [agree on transfer status](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L230-L249). For this policy, they'd also need to sum the outstanding bytes locally and take the maximum across ranks before allocating memory.
+
+In vLLM, I'd add the same counter to the worker's connector. EngineCore allocates the blocks in another process. I'd include the count in the [metadata the worker already sends back](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/worker/kv_connector_model_runner_mixin.py#L97-L104), [take the maximum across workers](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L150-L167) and [read it in the scheduler](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2895-L2915). That saves an extra RPC, but the scheduler sees the last reported value.
+
+Suppose the last report was over the limit but the transfer has since finished. With this design, EngineCore waits for another report. **I'd choose SGLang for this policy.** I can check progress just before allocating memory without extending the worker's reply. Synchronizing ranks still costs time. If the policy only needs the free block count, EngineCore already has it.
+
+### Adding a transport backend
+
+Switching between two supported backends is a configuration change. The difference shows up when a team wants to ship its own transport. In SGLang 0.5.20, the scheduler [looks up the backend by name](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L1459-L1462) in a [fixed list](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L596-L609). [`get_kv_class`](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L635-L698) maps names like Mooncake and NIXL to their sender and receiver classes. Adding a new backend through this path means extending that list and mapping in SGLang.
+
+**If I'm only adding a transport, I prefer vLLM V1.** I'd implement the connector in a separate Python package and set `kv_connector_module_path` and the class name. vLLM [imports the module and looks up the class by name](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/factory.py#L102-L114). As long as the interface covers what we need, there's no registration patch to carry across engine upgrades.
 
 ## Training and inference
 
-On December 30, 2026, I ran SGLang + Miles and vLLM + [TRL](https://huggingface.co/docs/trl/v1.21.0/en/grpo_trainer) on the same 112 [HotpotQA](https://huggingface.co/datasets/hotpotqa/hotpot_qa) questions. Qwen3-4B picked one of ten articles, read it, picked a second, then answered with citations. Each GRPO step used eight questions with four attempts each. One H200 trained the model and another sampled from it.
+On December 30, 2026, I ran SGLang + Miles and vLLM + [TRL](https://huggingface.co/docs/trl/v1.21.0/en/grpo_trainer) on the same 112 [HotpotQA](https://huggingface.co/datasets/hotpotqa/hotpot_qa) questions. Qwen3-4B chose one of ten articles, read it, picked a second, then answered with citations. Each GRPO step used eight questions with four attempts per question. One H200 trained the model and another sampled from it.
 
-Unpack the [records and scripts](../../../benchmarks/sglang-vs-vllm-agent-rl.zip) and run `python3 tables.py` to rebuild the tables. The first two use my measurements. The multi-node timings come from Miles and vLLM.
+Unpack the [records and scripts](../../../benchmarks/sglang-vs-vllm-agent-rl.zip) and run `python3 tables.py` to rebuild the tables. The first two use my measurements. The multi-node timings come from the Miles and vLLM teams.
 
-### Can the trainer reproduce the sampler’s probabilities?
+### Does the trainer get the same probability as the sampler?
 
-Suppose the model picks article 7. Before the weights change, the trainer scores the token “7” in the same context. The probability ratio used for importance sampling should be 1. Rounding differences between the two forward passes can move it away from 1.
+Say the model picks article 7. Before updating the weights, I ask the trainer to score the token "7" in the same context. The ratio of the two probabilities should be 1. Even a difference in rounding can change that ratio and, with it, the importance sampling correction.
 
-Miles’ true on-policy mode matches SGLang’s math down to [Qwen3’s final RMSNorm](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/fsdp_utils/models/qwen3.py#L23-L62). vLLM’s [batch-invariant mode](https://docs.vllm.ai/en/v0.35.0/features/batch_invariance/) aims to keep results consistent across different batches. TRL still scores tokens with PyTorch SDPA.
+Miles' true on-policy mode matches the training computation to SGLang's, right down to [the last RMSNorm in Qwen3](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/fsdp_utils/models/qwen3.py#L23-L62). vLLM's [batch-invariant mode](https://docs.vllm.ai/en/v0.35.0/features/batch_invariance/) addresses a different question. Does the same request give the same result if its batch changes? TRL still computes its scores with PyTorch SDPA.
 
-I ran 14 steps per seed. Before each update, I measured the [absolute difference in log probabilities](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/loss/hub/losses.py#L354-L368) at [BF16 precision](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/data/rollout.py#L44-L50). I averaged over generated tokens within each trajectory, then across trajectories. Tool outputs were excluded.
+I ran 14 steps per seed. Before each update, I compared the two [log probabilities](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/loss/hub/losses.py#L354-L368) at [BF16 precision](https://github.com/radixark/miles/blob/2becfd62409872efb4d89ced451ff0478678f2b7/miles/backends/training_utils/data/rollout.py#L44-L50). I averaged the absolute differences over the generated tokens in each trajectory, then averaged across trajectories. I excluded text returned by tools.
 
 | Mean gap | SGLang + Miles | vLLM + TRL |
 | --- | ---: | ---: |
@@ -129,17 +141,17 @@ I ran 14 steps per seed. Before each update, I measured the [absolute difference
 | Seed 7331 | 0 | 0.00714 |
 | Zero-gap steps | 42/42 | 0/42 |
 
-**SGLang + Miles reproduced the rollout logprobs at the recorded precision in all 42 steps**, including 23 with nonzero gradients. With seed 1234, I kept deterministic inference and FA3 but disabled the alignment settings. The gap returned in all 14 steps. This measures agreement before an update, not final accuracy.
+**At BF16 precision, all 42 steps matched with SGLang + Miles.** Of those, 23 had nonzero gradients. With vLLM + TRL, all 42 steps had a nonzero gap. I reran Miles with seed 1234, keeping deterministic inference and FA3. Turning off the alignment settings also restored the default rollout logprob precision. The gap came back in all 14 steps. I didn't measure final answer accuracy.
 
 ### Why I use SGLang with Miles for large MoE runs
 
-In the example below, a token went to experts 2 and 7 during rollout. If training selects 2 and 8, the gradient goes to expert 8 even though it played no part in generating that token. Routing replay (R3) records those choices and reuses them in training.
+In the diagram, a token went to experts 2 and 7 during rollout. If training sends it to 2 and 8, expert 8 gets a gradient for a token it never saw during rollout. Routing replay (R3) saves the original choices and uses them in training.
 
 <RlLoopViz client:visible lang="en" />
 
-Each tool call extends the conversation. Both [Miles with SGLang](https://github.com/radixark/miles/pull/4035) and [vLLM](https://docs.vllm.ai/en/v0.35.0/training/rollout_artifacts/routed_experts/) can skip the routing records already returned. SGLang can also [sort and compress the expert IDs](https://github.com/sgl-project/sglang/blob/c1978789b7b3fab7b8184b93016ca7849d129aae/python/sglang/srt/state_capturer/routed_experts_codec.py#L1-L10) when replay needs only the set of experts.
+Each tool call adds to the conversation. Both [Miles with SGLang](https://github.com/radixark/miles/pull/4035) and [vLLM](https://docs.vllm.ai/en/v0.35.0/training/rollout_artifacts/routed_experts/) can skip routing records they already sent. If replay only needs the set of experts, SGLang can also [sort the IDs and compress them with zstd](https://github.com/sgl-project/sglang/blob/c1978789b7b3fab7b8184b93016ca7849d129aae/python/sglang/srt/state_capturer/routed_experts_codec.py#L1-L10).
 
-I took one trajectory per question from the first 32 questions for each of two seeds, 1234 and 2027. I replayed all 64 trajectories through Qwen3-30B-A3B on the same B200 with both engines. The 192 pairs of input prefixes matched. The table counts only the incremental base64 routing field in each response.
+For each of the first 32 questions, I took one trajectory from seed 1234 and one from 2027. I replayed all 64 trajectories through Qwen3-30B-A3B on the same B200 with both engines. I checked that the inputs matched for all 192 pairs of turns. The table counts only the incremental Base64 routing field in each response.
 
 | Route bytes | SGLang | vLLM |
 | --- | ---: | ---: |
@@ -148,15 +160,15 @@ I took one trajectory per question from the first 32 questions for each of two s
 | Answer | 7,609,816 | 9,757,440 |
 | Total | 16,487,904 | 21,221,632 |
 
-SGLang used the Triton MoE backend. I verified eight distinct expert IDs per token per layer in both exports. Re-encoding SGLang’s own IDs in vLLM’s NumPy format produced exactly 21,221,632 bytes. **Sorting and zstd compression cut the size of this field by 22.3%.**
+SGLang used the Triton MoE backend. Both engines returned eight distinct expert IDs per token per layer. I encoded SGLang's IDs in the NumPy format vLLM uses and got exactly the same total, 21,221,632 bytes. **Sorting and zstd compression cut the size of this field by 22.3%.**
 
 ### Weight updates across nodes
 
-After training, the traffic flows the other way. In the GLM-5 configuration below, each rollout GPU needed only 1/64 of the routed expert weights. [Miles reuses SGLang’s weight loader](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59) on the trainer to prepare each shard and [write it directly to the target GPU](https://www.lmsys.org/blog/2026-04-29-p2p-update/).
+After each training step, the rollout GPUs need the new weights. In the GLM-5 run below, each GPU used only 1/64 of the routed expert weights. [Miles reuses SGLang's weight loader](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#L51-L59) on the trainer to slice the weights and [write each shard directly to its destination GPU](https://www.lmsys.org/blog/2026-04-29-p2p-update/).
 
-[vLLM’s Ray Direct Transport (RDT) implementation](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer) records how each worker slices weights at startup. The trainer replays those operations so each worker can fetch just its own shards.
+At startup, [vLLM's Ray Direct Transport (RDT) implementation](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer) records how each worker slices the weights. The trainer repeats those operations at every update. Each worker fetches just the shards it needs.
 
-[Miles](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) and [vLLM](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer) both report seconds per update on H100s. Nodes are training + rollout. Each row compares NCCL broadcast with either Miles P2P or vLLM RDT. The vLLM report gives no broadcast time for Kimi-K2.
+[Miles](https://github.com/radixark/miles/blob/f3ed4ce87866ffad5935994714ce2e20a9ca7abe/docs/advanced/p2p-weight-transfer.md#profiling-results) and [vLLM](https://vllm.ai/blog/2026-08-22-rdt-weight-transfer) both used H100s. Times are seconds per update. The two node counts are for training and rollout, in that order. Each row compares NCCL broadcast with Miles P2P or vLLM RDT. The vLLM team didn't report a broadcast time for Kimi-K2.
 
 <div class="svv-weight-sync">
 
@@ -175,13 +187,13 @@ After training, the traffic flows the other way. In the GLM-5 configuration belo
 
 On GLM-5, Miles saved **49.82 seconds per update** with P2P. Broadcast was faster for GLM-4.7-9B-Flash. On Qwen3-235B-A22B, both stacks beat their own broadcast baselines.
 
-**The numbers only support comparisons within a row.** On Qwen3, Miles used four times as many nodes as vLLM. For Kimi-K2, Miles took 7.23 seconds including requantization on 32 rollout nodes. vLLM took 7.53 seconds with BF16 on 16 rollout nodes.
+Can we compare the 7.23 and 7.53 seconds for Kimi-K2? Miles used 32 rollout nodes and included requantization in its timing. vLLM used 16 rollout nodes and transferred BF16 weights. For Qwen3-235B-A22B, Miles used four times as many nodes as vLLM. These runs tell us how much each setup saved over broadcast, where that baseline is available.
 
 ## Community and tooling
 
-**vLLM has an advantage in local tooling.** All seven tools at the top of the table list vLLM by name. Only OpenClaw lists SGLang. For example, [OpenCode](https://opencode.ai/docs/models/) discovers vLLM at its default local address. To use SGLang, enter its [OpenAI-compatible endpoint](https://docs.sglang.io/basic_usage/openai_api_completions.html) manually.
+[OpenCode](https://opencode.ai/docs/models/) finds vLLM at its default local address. With SGLang, you enter the [OpenAI-compatible endpoint](https://docs.sglang.io/basic_usage/openai_api_completions.html) yourself.
 
-Checked on December 30, 2026. A ✓ means the linked directory, guide or rule explicitly names the engine for that use. A dash marks an entry without an explicit listing. The last row covers a competition rule and is excluded from the counts.
+I checked these entries on December 30, 2026. A ✓ means the linked page names the engine for that use. A dash means I couldn't find a listing there. I left the hackathon out of the count.
 
 <div class="svv-ecosystem">
 
@@ -203,6 +215,6 @@ Checked on December 30, 2026. A ✓ means the linked directory, guide or rule ex
 
 </div>
 
-From ms-swift through NVIDIA Dynamo, **all five inference and deployment guides list both engines**. Across these 12 entries, vLLM appears in all 12 and SGLang in 6.
+The difference shows up in the first seven tools. All seven list vLLM. Only OpenClaw lists SGLang. The five inference and deployment guides below them list both. That puts vLLM at 12 of the 12 entries and SGLang at 6.
 
-For a local experiment with a working vLLM configuration, keeping it saves setup work. **For inference system optimization and large-scale MoE reinforcement learning, I’d choose SGLang.**
+If a project already ships a working vLLM configuration, I'd keep it for a local run. **For inference system optimization and large-scale MoE reinforcement learning, I'd choose SGLang.**

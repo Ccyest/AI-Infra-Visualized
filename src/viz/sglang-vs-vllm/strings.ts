@@ -84,3 +84,28 @@ export const MODULES = {
     en: "The scheduler allocates blocks and uses the scheduler connector to plan a transfer. The worker connector receives KV and reports completion to EngineCore.",
   },
 } satisfies Record<string, Localized>;
+
+export const MODULE_ACTIONS = {
+  intro: { zh: "准备调度", en: "Ready to schedule" },
+  priority: { zh: "给请求排序", en: "Rank requests" },
+  budget: { zh: "分配 token 预算", en: "Assign tokens" },
+  ordered: { zh: "返回队列顺序", en: "Queue order" },
+  planned: { zh: "返回调度计划", en: "Return plan" },
+  batch: { zh: "传递 batch", en: "Pass batch" },
+  dispatch: { zh: "调用执行器", en: "Call executor" },
+  pack: { zh: "准备前向输入", en: "Build inputs" },
+  send: { zh: "跨进程下发计划", en: "Send plan via RPC" },
+  forward: { zh: "调用模型执行器", en: "Call model runner" },
+  run: { zh: "执行前向计算", en: "Run forward pass" },
+  allocate: { zh: "预留 KV 空间", en: "Reserve KV space" },
+  reserved: { zh: "分配完成", en: "Space reserved" },
+  enqueue: { zh: "进入传输队列", en: "Queue transfer" },
+  plan: { zh: "生成传输计划", en: "Build transfer plan" },
+  poll: { zh: "查询本地接收端", en: "Poll receiver" },
+  issue: { zh: "下发传输计划", en: "Send transfer plan" },
+  receive: { zh: "接收 KV 块", en: "Receive KV blocks" },
+  sync: { zh: "汇总各 rank 状态", en: "Check all TP ranks" },
+  report: { zh: "跨进程回报完成", en: "Report completion" },
+  admit: { zh: "回到等待队列", en: "Return to queue" },
+  scope: { zh: "单个 TP rank · 步长不代表耗时", en: "One TP rank \u00b7 Call order only" },
+} satisfies Record<string, Localized>;

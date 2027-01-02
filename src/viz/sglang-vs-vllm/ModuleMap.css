@@ -1,6 +1,108 @@
-.svv-map .svv-switch {
-  color: var(--ink);
+.svv-map .viz-head {
+  align-items: center;
+  margin-bottom: 1rem;
 }
+
+.svv-map-switch {
+  display: inline-flex;
+  gap: 0.4rem;
+}
+
+.svv-map-switch button {
+  font: inherit;
+  font-size: 0.88rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.32rem 0.65rem;
+  min-height: 34px;
+  cursor: pointer;
+}
+
+.svv-map-switch button[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--page);
+}
+
+.svv-map-switch button:hover {
+  border-color: var(--ink);
+}
+
+.svv-map-heading .svv-map-action {
+  color: var(--ink-2);
+  margin-left: auto;
+  text-align: right;
+  font-weight: 500;
+}
+
+.svv-map-edge.active {
+  stroke-width: 2.8;
+  stroke: var(--series-6);
+}
+
+.svv-map-edge.active.ipc {
+  stroke: var(--article-link);
+}
+
+.svv-map-edge.active.kv {
+  stroke: var(--series-2);
+}
+
+.svv-message, .svv-moving-block, .svv-inputs {
+  pointer-events: none;
+  offset-rotate: 0deg;
+  offset-anchor: 0px 0px;
+}
+
+.svv-message circle, .svv-inputs rect {
+  fill: var(--series-6);
+  stroke: var(--surface);
+  stroke-width: 1.4;
+}
+
+.ipc .svv-message circle {
+  fill: var(--article-link);
+}
+
+.svv-message path {
+  stroke: var(--page);
+  stroke-width: 1.8;
+}
+
+.svv-map-edge .svv-moving-block {
+  fill: var(--series-2);
+  stroke-width: 1;
+  stroke: var(--surface);
+}
+
+.svv-kv-slots rect {
+  fill: var(--page);
+  stroke: var(--series-2);
+}
+
+.svv-kv-slots rect.full {
+  fill: var(--series-2);
+}
+
+.svv-map .viz-btn {
+  white-space: nowrap;
+}
+
+@media (max-width: 726px) {
+  .svv-map {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .svv-map .viz-head { order: -2; }
+  .svv-map .viz-controls { order: -1; margin: 0; }
+  .svv-map .svv-map-grid { width: 100%; }
+  .svv-map .viz-tick { min-width: auto; margin-left: auto; }
+  .svv-map .viz-scrub { min-width: 70px; flex-basis: 70px; }
+}
+
 
 .svv-map-grid {
   display: grid;
@@ -28,7 +130,7 @@
   font-size: 0.8rem;
 }
 
-.svv-map svg {
+.svv-map-grid svg {
   display: block;
   width: 100%;
   font: 13px var(--mono);
@@ -46,27 +148,27 @@
   font: 500 12px var(--display);
 }
 
-.svv-map svg a[href] {
+.svv-map-grid svg a[href] {
   text-decoration: none;
   cursor: pointer;
 }
 
-.svv-map svg a[href]:is(:hover, :focus-visible) text {
+.svv-map-grid svg a[href]:is(:hover, :focus-visible) text {
   text-decoration: underline;
 }
 
-.svv-map svg a rect {
+.svv-map-grid svg a rect {
   fill: var(--surface);
   stroke: color-mix(in srgb, var(--series-1) 26%, var(--axis));
 }
 
-.svv-map svg a text {
+.svv-map-grid svg a text {
   text-anchor: middle;
   fill: var(--article-link);
   font: 600 15px var(--display);
 }
 
-.svv-map svg a:is(:focus-visible, :hover) rect {
+.svv-map-grid svg a:is(:focus-visible, :hover) rect {
   stroke: var(--article-link);
   stroke-width: 1.75;
   fill: color-mix(in srgb, var(--series-1) 8%, var(--surface));
@@ -160,11 +262,11 @@
     gap: 1rem;
   }
 
-  .svv-map svg {
+  .svv-map-grid svg {
     font-size: 14px;
   }
 
-  .svv-map svg a text {
+  .svv-map-grid svg a text {
     font-size: 16px;
   }
 
@@ -172,7 +274,7 @@
     font-size: 13px;
   }
 
-  .svv-map .svv-line {
+  .svv-map .viz-head {
     row-gap: 0.65rem;
   }
 
