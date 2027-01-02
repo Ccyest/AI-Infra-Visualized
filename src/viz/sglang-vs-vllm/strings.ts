@@ -68,8 +68,8 @@ export const MODULES = {
   detail: { zh: "模块分工与源码对照", en: "Module comparison and sources" },
   oneRank: { zh: "以一个 TP rank 为例", en: "One TP rank shown" },
   sglForward: {
-    zh: "Scheduler 调用调度策略，把 ScheduleBatch 传给同进程的 TpModelWorker。它构造 ForwardBatch，再调用 ModelRunner。",
-    en: "The scheduler checks the scheduling policy and passes a ScheduleBatch to TpModelWorker. The worker builds a ForwardBatch and calls ModelRunner in the same process.",
+    zh: "Scheduler 调用 SchedulePlanner 给请求排序，把 ScheduleBatch 传给同进程的 TpModelWorker。它构造 ForwardBatch，再调用 ModelRunner。",
+    en: "The scheduler asks SchedulePlanner for the queue order and passes a ScheduleBatch to TpModelWorker. The worker builds a ForwardBatch and calls ModelRunner in the same process.",
   },
   vlForward: {
     zh: "EngineCore 调用 Scheduler，再把计划交给 MultiprocExecutor。它通过 RPC 下发到 Worker 进程，由 Worker 调用 GPUModelRunner。",
@@ -108,4 +108,16 @@ export const MODULE_ACTIONS = {
   report: { zh: "跨进程回报完成", en: "Report completion" },
   admit: { zh: "回到等待队列", en: "Return to queue" },
   scope: { zh: "单个 TP rank · 步长不代表耗时", en: "One TP rank \u00b7 Call order only" },
+} satisfies Record<string, Localized>;
+
+export const QUEUE = {
+  title: { zh: "Prefill 排队顺序", en: "Prefill queue" },
+  arrival: { zh: "到达顺序", en: "Arrival order" },
+  warm: { zh: "命中 5 万 token", en: "50k cached tokens" },
+  policy: { zh: "调度策略", en: "Scheduling policy" },
+  order: { zh: "排队顺序", en: "Queue order" },
+  combined: { zh: "优先级 + LPM", en: "Priority + LPM" },
+  priority: { zh: "优先级", en: "Priority" },
+  window: { zh: "FCFS + 缓存重排", en: "FCFS + cache reordering" },
+  key: { zh: "A 为离线任务，B、C 为在线请求。数字表示命中的 token 数。", en: "A is offline. B and C are online. Counts show cached tokens." },
 } satisfies Record<string, Localized>;

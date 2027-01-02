@@ -5,29 +5,31 @@ import type { Locale } from "../../lib/i18n";
 import { MODULES as m, MODULE_ACTIONS as actionsUI } from "./strings";
 import "./ModuleMap.css";
 
-const sgl = "https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/";
-const vllm = "https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/";
+const sglVersion = "1.0.1";
+const vllmVersion = "0.36.0";
+const sgl = `https://github.com/sgl-project/sglang/blob/v${sglVersion}/python/sglang/srt/`;
+const vllm = `https://github.com/vllm-project/vllm/blob/v${vllmVersion}/vllm/`;
 const decode = sgl + "disaggregation/decode.py";
 const connector = vllm + "distributed/kv_transfer/kv_connector/v1/base.py";
 
 const sources = {
-  scheduler: [sgl + "managers/scheduler.py#L1909-L1932", "Scheduler.event_loop_normal"],
-  policy: [sgl + "managers/schedule_policy.py#L258-L290", "SchedulePolicy.calc_priority"],
-  tp: [sgl + "managers/tp_worker.py#L603-L631", "TpModelWorker.forward_batch_generation"],
-  runner: [sgl + "model_executor/model_runner.py#L1628-L1679", "ModelRunner.forward"],
-  core: [vllm + "v1/engine/core.py#L597-L624", "EngineCore.step"],
-  schedule: [vllm + "v1/core/sched/scheduler.py#L503-L527", "Scheduler.schedule"],
-  executor: [vllm + "v1/executor/multiproc_executor.py#L340-L352", "MultiprocExecutor.execute_model"],
-  worker: [vllm + "v1/worker/gpu_worker.py#L1109-L1176", "Worker.execute_model"],
-  gpu: [vllm + "v1/worker/gpu_model_runner.py#L4249-L4290", "GPUModelRunner.execute_model"],
-  queue: [decode + "#L2755-L2789", "Scheduler.process_decode_queue"],
-  prealloc: [decode + "#L1096-L1144", "DecodePreallocQueue.pop_preallocated"],
-  pending: [decode + "#L2331-L2347", "DecodeTransferQueue.pop_transferred"],
-  receiver: [decode + "#L2299-L2310", "DecodeTransferQueue._poll_with_metadata_gate"],
-  admission: [vllm + "v1/core/sched/scheduler.py#L1069-L1131", "Scheduler.schedule"],
-  blocks: [vllm + "v1/core/kv_cache_manager.py#L343-L382", "KVCacheManager.allocate_slots"],
-  plan: [connector + "#L485-L541", "KVConnectorBase_V1.build_connector_meta"],
-  load: [connector + "#L289-L370", "KVConnectorBase_V1.start_load_kv"],
+  scheduler: [sgl + "managers/scheduler.py#L2453-L2478", "Scheduler.event_loop_normal"],
+  policy: [sgl + "managers/schedule_policies/planner.py#L197-L266", "SchedulePlanner.calc_priority"],
+  tp: [sgl + "managers/tp_worker.py#L683-L752", "TpModelWorker.forward_batch_generation"],
+  runner: [sgl + "model_executor/model_runner.py#L2196-L2233", "ModelRunner.forward"],
+  core: [vllm + "v1/engine/core.py#L699-L720", "EngineCore.step"],
+  schedule: [vllm + "v1/core/sched/scheduler.py#L802-L827", "Scheduler.schedule"],
+  executor: [vllm + "v1/executor/multiproc_executor.py#L429-L440", "MultiprocExecutor.execute_model"],
+  worker: [vllm + "v1/worker/gpu_worker.py#L1566-L1590", "Worker.execute_model"],
+  gpu: [vllm + "v1/worker/gpu/model_runner.py#L1918-L1945", "GPUModelRunner.execute_model"],
+  queue: [decode + "#L4711-L4762", "Scheduler.process_decode_queue"],
+  prealloc: [decode + "#L1723-L1740", "DecodePreallocQueue.move_preallocated"],
+  pending: [decode + "#L3814-L3837", "DecodeTransferQueue.move_transferred_with_outcomes"],
+  receiver: [decode + "#L3732-L3743", "DecodeTransferQueue._poll_with_metadata_gate"],
+  admission: [vllm + "v1/core/sched/scheduler.py#L1643-L1701", "Scheduler.schedule"],
+  blocks: [vllm + "v1/core/kv_cache_manager.py#L430-L464", "KVCacheManager.allocate_slots"],
+  plan: [connector + "#L772-L790", "KVConnectorBase_V1.build_connector_meta"],
+  load: [connector + "#L449-L469", "KVConnectorBase_V1.start_load_kv"],
 } as const;
 
 interface View {
@@ -186,7 +188,7 @@ function Arrow({ path, tip, kind = "local", active, progress, payload = "call", 
 function TopRow({ lang, transfer, isSgl, step, fraction }: Trace) {
   const first = isSgl ? (transfer ? "queue" : "scheduler") : (transfer ? "admission" : "core");
   const other = isSgl ? (transfer ? "prealloc" : "policy") : (transfer ? "blocks" : "schedule");
-  const right = isSgl ? (transfer ? m.allocate[lang] : "SchedulePolicy") : (transfer ? "KVCacheManager" : "Scheduler");
+  const right = isSgl ? (transfer ? m.allocate[lang] : "SchedulePlanner") : (transfer ? "KVCacheManager" : "Scheduler");
   const returning = step === 2;
   return (
     <>
@@ -285,7 +287,7 @@ function Diagram(props: Trace) {
     <div>
       <div className="svv-map-heading">
         <strong>{isSgl ? "SGLang" : "vLLM V1"}</strong>
-        <span>{isSgl ? "0.5.20" : "0.29.0"}</span>
+        <span>{isSgl ? sglVersion : vllmVersion}</span>
         <span className="svv-map-action" aria-live="polite">{actionsUI[phase][lang]}</span>
       </div>
       <svg viewBox="0 0 360 374" role="group" aria-label={description[lang]}>

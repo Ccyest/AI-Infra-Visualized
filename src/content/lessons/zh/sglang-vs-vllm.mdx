@@ -81,42 +81,53 @@ DeepSeek-V4.1-Flash 的 4 组里，SGLang 的三项指标都更好。MiniMax-M3.
 
 ## 从代码架构看二次开发
 
-SGLang 的调度器组好 batch，直接交给同一进程里的 Worker。vLLM V1 用多进程执行时，EngineCore 把计划发给各个 Worker，Worker 各自更新请求状态。假如调度器要根据 Worker 的传输进度决定下一批跑谁，代码要改在哪儿？
+**做推理系统优化，我会优先选 SGLang。** 这类工作经常要同时改调度和缓存。比如在线服务和离线任务共用一批 GPU。即使在线请求排到了队首，如果上一轮对话的 KV 刚被离线任务挤出显存，用户还是得等模型重算。
+
+我喜欢 SGLang 把这两条规则单独拆出来的做法。谁先跑？[SchedulePlanner](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/planner.py#L197-L266) 查好前缀，[Ranker](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/rankers/base.py#L42-L67) 只管给请求排序。显存满了先淘汰哪段 KV？基数树找出可以安全回收的节点，[淘汰策略](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/evict_policy.py#L42-L48)给它们打分。试一个新的打分公式，前缀匹配和[显存回收](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/unified_cache/components/full.py#L188-L200)的代码都能沿用。
+
+<div class="svv-architecture">
+
+| 开发任务 | SGLang 1.0.1 | vLLM V1 0.36.0 |
+| --- | --- | --- |
+| 请求调度 | [9 种内置策略](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/policy.py#L4-L15)共用一个 Planner | [先到先服务或按优先级](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/config/scheduler.py#L201-L222)，也可以[自定义调度器](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/config/scheduler.py#L329-L354) |
+| GPU 缓存淘汰 | Radix Cache 针对不同场景提供 [7 种策略](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/docs/advanced_features/radix_eviction_policy.mdx#L9-L29) | BlockPool 按[淘汰优先级排列空闲块](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/block_pool.py#L834-L873)，分配时[从队首取块](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/block_pool.py#L717-L736) |
+| CPU 模拟 | [Simulator](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/docs/advanced_features/sglang_simulator.mdx#L7-L21) 复用实际的调度器和缓存代码，用预测耗时代替模型前向 | 截至 2027 年 1 月 3 日，[原生模拟器 PR](https://github.com/vllm-project/vllm/pull/47922) 尚未合并 |
+
+</div>
+
+我可以在 CPU 上按原来的到达时间回放请求，看看换了策略以后，哪些请求多等了一轮，哪些前缀保住了。筛完方案再上 GPU 测实际延迟。
+
+调度器选好请求后，SGLang 在进程内把 batch 交给 [Worker](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/tp_worker.py#L683-L722)。vLLM 由 [EngineCore 下发计划](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/engine/core.py#L699-L714)，各个 Worker [更新本地的请求状态](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/worker/gpu/model_runner.py#L1424-L1436)。
 
 import ModuleMap from "../../../viz/sglang-vs-vllm/ModuleMap";
 
 <ModuleMap client:visible />
 
-<details class="svv-architecture">
-<summary>模块分工与源码对照</summary>
+**只接入自研的 KV 传输库，我会选 vLLM。** [KV Connector](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L3-L41) 的调度端和 Worker 端可以一起打成[独立的 Python 包](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/distributed/kv_transfer/kv_connector/factory.py#L112-L125)，配上模块名和类名就能加载。SGLang 在 [prefill 和 decode 分开部署](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/disaggregation/decode.py#L1-L19)时，根据[引擎内的后端列表](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/disaggregation/utils.py#L1187-L1298)选择收发实现。新后端合入上游之前，每次升级引擎还得维护这份注册代码。
 
-| 分工 | SGLang 0.5.20 | vLLM V1 0.29.0 |
-| --- | --- | --- |
-| 调度 | 按阶段组批，完成 prefill 的请求[并入正在跑的 decode batch](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L3613-L3639) | 按请求[分配本轮计算的 token 数](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L503-L513)，prefill 和 decode 共用一套预算 |
-| 模型执行 | 同进程的 Worker [直接用这个 batch 准备前向输入](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/tp_worker.py#L603-L613) | Worker 在本地保留请求状态，后续只收 [EngineCore 发来的增量](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/output.py#L219-L234) |
-| 跨机传 KV | decode 端调度器分别管理[预分配队列和传输队列](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1-L19) | [KV Connector](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L4-L41) 分两端，调度端安排传输，Worker 端搬数据 |
+### 在线请求优先，同级再看缓存
 
-</details>
+假设 A 是离线任务，命中 10 万个 token。B、C 是同等优先级的在线请求，B 没命中，C 命中 5 万个 token。三个请求都在排队。我希望先跑在线请求，同级里谁命中的前缀长，谁先跑。
 
-### decode 卡什么时候该接下一个请求？
+我照着 [SGLang 的单测](https://github.com/sgl-project/sglang/blob/v1.0.1/test/registered/unit/managers/test_schedule_policy.py#L481-L504)给定命中长度，单独跑了两边的排序函数。六种到达顺序各跑一次，交换 B、C 的命中长度再跑一遍。测 vLLM 的缓存重排时，窗口覆盖三个请求，KV 占用已超过触发阈值。
 
-前面 13 组跑分都把 prefill 和 decode 分开部署了。长请求刚做完 prefill，decode 卡就得给它的 KV 留出显存。要是把最后几个空闲块都用来接收这批 KV，正在生成的请求就没地方写下一个 token 的 KV 了。
+import QueueOrderViz from "../../../viz/sglang-vs-vllm/QueueOrderViz";
 
-SGLang 先给[正在生成、排队和接收 KV 的请求](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1632-L1645)预留空间。剩下的显存放不下新请求，就[暂缓分配](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1302-L1325)。vLLM 由 EngineCore [分配显存块](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L1069-L1090)，等 Worker [上报传输完成](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2863-L2874)，请求才能重新参与调度。
+<QueueOrderViz client:visible />
 
-显存够，网络却已经跑满了怎么办？这时候再分配显存，分出去的块也只能空等数据。我想试一条规则，**只要有一张卡待接收的 KV 总量超过上限，就先不给新请求分配显存。**
+按图里的初始设置，SGLang [先看优先级，同级再按最长前缀匹配（LPM）排序](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/planner.py#L268-L290)，结果是 **C → B → A**。vLLM 的[优先级队列](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/request.py#L417-L427)在同级里按到达时间排，B 在 C 前面。换成[缓存重排](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/sched/scheduler.py#L3189-L3227)，命中最多的 A 又排到了最前面。缓存重排[只对先到先服务（FCFS）生效](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/sched/scheduler.py#L453-L463)，开了优先级就会关闭。
 
-SGLang 的 [decode 调度器](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2535-L2565)可以直接查[本地接收端](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2299-L2310)。但 [`poll()` 只返回状态](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/base/conn.py#L233-L237)，刚开始传和只剩最后一块都叫「传输中」。我会给接收端加个计数器，记录还差多少字节。现在各个 rank 会[同步传输状态](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L230-L249)。要实现这条规则，还得在分配显存前算出每张卡待接收的总字节数，再跨 rank 取最大值。
+SGLang 以前也不能这样组合。2026 年 12 月合入的 [PR #51229](https://github.com/sgl-project/sglang/pull/51229/files) 里，除去文档和测试，只改了 3 个文件，新增 53 行，删除 2 行。改动集中在参数定义、校验和队列排序，Worker 和 KV 分配器都没动。现在想试别的同级排序规则，可以直接从 [LpmRanker 的排序键](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/rankers/lpm.py#L21-L44)改起。
 
-在 vLLM 里，计数器加在 Worker 端的 Connector 上，分配显存的 EngineCore 在另一个进程。我会把字节数放进 [Worker 已有的回传消息](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/worker/kv_connector_model_runner_mixin.py#L97-L104)，在[合并各个 Worker 的结果](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L150-L167)时取最大值，交给[调度器](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2895-L2915)。这样不用额外发 RPC，代价是调度器只能看到上次上报的值。
+再把[缓存淘汰策略设成 `priority`](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/docs/advanced_features/radix_eviction_policy.mdx#L23-L34)，同一个请求优先级就能用来决定先回收谁的 KV。假如 A 和 C 共享一段前缀，树上的共享节点会[保留较高的优先级](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/unified_cache/unified_tree_core.py#L1484-L1492)。显存紧张时，可以先回收 A 独有的后缀，把 C 还要用的那部分留下来。
 
-比如上次上报时还超限，这会儿数据已经传完了。按上面的写法，EngineCore 得等下一次上报才会放行。**改这条限流策略，我会选 SGLang。** 我能在分配显存前直接查进度，省去改 Worker 回传接口的工作，代价是要跨 rank 汇总字节数。如果策略只看空闲块数，EngineCore 自己就有这个数。
+### 其他公司为什么选择 SGLang？
 
-### 接入自研传输库
+[LinkedIn](https://www.linkedin.com/blog/engineering/ai/turbocharging-linkedins-recommendation-systems-with-sglang) 看中的是能在 SGLang 里一起改服务逻辑和底层 kernel。他们改了 SGLang 和 FlashInfer 的 Attention kernel，让 50 个推荐候选在一次前向里共享用户信息，又看不到彼此的内容。和开启前缀缓存后逐个打分相比，**单次请求延迟降低了 69%**。
 
-切换已有的传输后端，两边改配置就行。接入自研传输库，差别在于新代码放哪儿。SGLang 0.5.20 的调度器把[配置里的名字](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L1459-L1462)转成[后端类型](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L596-L609)，再由 [`get_kv_class`](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L635-L698) 找到收发实现。Mooncake 和 NIXL 各有一个分支。沿这条路径加新后端，得在引擎里加类型和对应的分支。
+[Reflection AI](https://reflection.ai/blog/beam-inference-efficiency) 和 SGLang 团队一起优化 Beam 1.0。全局注意力和滑动窗口注意力原来各占一块固定大小的显存，改用 Unified Memory 后，两类 KV 可以按需共享同一块显存。回放 64 个 coding agent 会话时，显存预算相同，**P90 首 token 延迟从 2.8 秒降到 1.2 秒**。
 
-**如果只接自研传输库，我更喜欢 vLLM 的做法。** 按 Connector 接口写好收发逻辑，打成自己的 Python 包。配上 `kv_connector_module_path` 和类名，vLLM 就会[导入模块，按名字找到这个类](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/factory.py#L102-L114)。只要接口够用，升级引擎时就不用把注册后端的补丁再合一遍。
+这两组数字比的都是各自改造前后的 SGLang。[Microsoft AI](https://microsoft.ai/pdf/RL-Infrastructure-at-Microsoft-AI.pdf#page=2) 则为长时间运行的 Agent RL 任务维护了自己的 SGLang 分支。他们愿意承担这部分维护成本，因为这样就能一起改训练端、自研 RL 框架 Rocket 和推理引擎之间的接口。
 
 ## 训推生态
 

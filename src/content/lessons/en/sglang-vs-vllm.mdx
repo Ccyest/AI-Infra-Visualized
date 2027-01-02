@@ -83,42 +83,53 @@ On 32 GB300s at 950 concurrent requests, P95 TTFT was 5.29 s for SGLang and 8.87
 
 ## How the architecture affects development
 
-In SGLang, the scheduler hands its batch directly to a worker in the same TP rank process. In vLLM V1's multiprocess setup, EngineCore sends a plan to the workers. Each worker updates its own copy of the request state. That difference matters when a scheduling decision depends on something only the worker knows.
+**For inference system optimization, I'd start with SGLang.** Scheduling and caching often need to change together. Suppose interactive requests and offline jobs share the same GPUs. An interactive request can jump to the front of the queue and still have to wait while the GPU recomputes a conversation that an offline job just evicted.
+
+SGLang separates these decisions from the work of managing requests and memory. The [planner](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/planner.py#L197-L266) finds the cached prefixes. A [ranker](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/rankers/base.py#L42-L67) uses those matches to order requests. The radix tree tracks which nodes are safe to evict. An [eviction policy](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/evict_policy.py#L42-L48) scores those candidates. If I want to try a different scoring rule, I can reuse the prefix lookup and [memory reclamation code](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/unified_cache/components/full.py#L188-L200).
+
+<div class="svv-architecture">
+
+| Task | SGLang 1.0.1 | vLLM V1 0.36.0 |
+| --- | --- | --- |
+| Order requests | [Nine built-in policies](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/policy.py#L4-L15) share a planner | [FCFS or priority](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/config/scheduler.py#L201-L222), with an option to supply a [custom scheduler](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/config/scheduler.py#L329-L354) |
+| Evict GPU KV | [Seven documented policies](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/docs/advanced_features/radix_eviction_policy.mdx#L9-L29) for the radix cache | BlockPool [orders free blocks](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/block_pool.py#L834-L873) and [reuses them from the head](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/block_pool.py#L717-L736) |
+| Test a policy on CPU | [Simulator](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/docs/advanced_features/sglang_simulator.mdx#L7-L21) runs the serving scheduler and KV cache with a latency model for the forward pass | The [native simulation proposal](https://github.com/vllm-project/vllm/pull/47922) was still open on January 3, 2027 |
+
+</div>
+
+I can replay a trace on the CPU with the original arrival times, check which requests waited an extra round and see which prefixes survived. Then I measure the most promising policies on GPUs.
+
+The diagram shows how a decision reaches the GPU. Each SGLang scheduler passes its batch to [a worker in the same process](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/tp_worker.py#L683-L722). In vLLM, [EngineCore sends a plan](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/engine/core.py#L699-L714) to workers that [maintain their own request state](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/worker/gpu/model_runner.py#L1424-L1436).
 
 import ModuleMap from "../../../viz/sglang-vs-vllm/ModuleMap";
 
 <ModuleMap client:visible lang="en" />
 
-<details class="svv-architecture">
-<summary>Module comparison and sources</summary>
+**If I only need a new KV transport, I'd pick vLLM.** Both the scheduler and worker sides of a [KV Connector](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L3-L41) can live in [a separate Python package](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/distributed/kv_transfer/kv_connector/factory.py#L112-L125). I can load it by name without patching vLLM. SGLang's [disaggregated serving path](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/disaggregation/decode.py#L1-L19) selects senders and receivers from [a list in the engine](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/disaggregation/utils.py#L1187-L1298). I'd have to carry that change across upgrades until the new backend lands upstream.
 
-| Stage | SGLang 0.5.20 | vLLM V1 0.29.0 |
-| --- | --- | --- |
-| Batching | [Merge requests that finish prefill](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L3613-L3639) into the running decode batch | [Assign a token budget](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L503-L513) per request across prefill and decode |
-| Forward | The local worker [builds inputs from the batch](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/tp_worker.py#L603-L613) | Workers keep request state and apply [updates from EngineCore](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/output.py#L219-L234) |
-| KV load | The decode scheduler tracks [allocation and transfers in separate queues](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1-L19) | The [KV Connector](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L4-L41) lets the scheduler plan transfers and workers move data |
+### Can online requests go first and still reuse the cache?
 
-</details>
+Say A is an offline job with 100,000 cached tokens. B and C are online requests with the same priority. B has no cache hit and C has 50,000 tokens cached. All three are waiting. I want the online requests first, with the longer cache hit breaking the tie.
 
-### When should the decode GPU accept another request?
+I ran each engine's sorting functions in isolation, using [SGLang's unit test](https://github.com/sgl-project/sglang/blob/v1.0.1/test/registered/unit/managers/test_schedule_policy.py#L481-L504) as the starting point. I supplied the cache hits directly, tried all six arrival orders, then swapped B's and C's hits. For vLLM's cache-aware run, the window covered all three requests and KV usage was above the threshold.
 
-All 13 benchmark pairs above ran prefill and decode on separate GPUs. The decode GPU has to reserve space before the prompt KV arrives. A long transfer can tie up the last free blocks while requests already running on that GPU still need space for their next tokens.
+import QueueOrderViz from "../../../viz/sglang-vs-vllm/QueueOrderViz";
 
-SGLang [counts requests that are running, queued or receiving KV](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1632-L1645) and reserves room for them to keep generating. If the new request won't fit, [it waits](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L1302-L1325). In vLLM, EngineCore [allocates the destination blocks](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L1069-L1090). The request can run once the worker [reports that the transfer has finished](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2863-L2874).
+<QueueOrderViz client:visible lang="en" />
 
-If the network is busy, reserving more GPU memory just leaves it idle until the data arrives. Here's a rule I'd try. Stop reserving space for new requests whenever the outstanding bytes on any TP rank exceed a limit. Both backends would have to expose a byte count.
+With the initial settings, [SGLang combines priority and longest prefix match (LPM)](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/planner.py#L268-L290) to give **C → B → A**. vLLM's [priority queue](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/request.py#L417-L427) puts B ahead of C because it arrived earlier. Its [cache-aware window](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/sched/scheduler.py#L3189-L3227) puts A first because A has the longest hit. The window [only works with FCFS](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/sched/scheduler.py#L453-L463), so enabling priority disables cache reordering.
 
-In SGLang, the [decode scheduler](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2535-L2565) already [polls each local receiver](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/decode.py#L2299-L2310). A transfer that just started and one with a single block left both [return the same `poll()` status](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/base/conn.py#L233-L237). I'd add a byte counter to each receiver. The ranks already [agree on transfer status](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L230-L249). For this policy, they'd also need to sum the outstanding bytes locally and take the maximum across ranks before allocating memory.
+SGLang used to have the same limitation. [PR #51229](https://github.com/sgl-project/sglang/pull/51229/files) added this combination in December 2026. Excluding docs and tests, the patch added 53 lines and removed two across three files. It changed configuration, validation and queue ordering. The worker and KV allocator stayed untouched. To try another tie-breaker today, I'd start with the [sort key in LpmRanker](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/rankers/lpm.py#L21-L44).
 
-In vLLM, I'd add the same counter to the worker's connector. EngineCore allocates the blocks in another process. I'd include the count in the [metadata the worker already sends back](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/worker/kv_connector_model_runner_mixin.py#L97-L104), [take the maximum across workers](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/v1/base.py#L150-L167) and [read it in the scheduler](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/v1/core/sched/scheduler.py#L2895-L2915). That saves an extra RPC, but the scheduler sees the last reported value.
+The same priority can also protect the online requests' KV. With [priority eviction](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/docs/advanced_features/radix_eviction_policy.mdx#L23-L34), SGLang reclaims lower-priority prefixes first. If A and C share a prefix, the tree [keeps the higher priority](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/unified_cache/unified_tree_core.py#L1484-L1492) on the shared nodes. It can drop A's private suffix first and keep the part C will reuse.
 
-Suppose the last report was over the limit but the transfer has since finished. With this design, EngineCore waits for another report. **I'd choose SGLang for this policy.** I can check progress just before allocating memory without extending the worker's reply. Synchronizing ranks still costs time. If the policy only needs the free block count, EngineCore already has it.
+### Why do other teams choose SGLang?
 
-### Adding a transport backend
+[LinkedIn](https://www.linkedin.com/blog/engineering/ai/turbocharging-linkedins-recommendation-systems-with-sglang) found SGLang easy to experiment with, from serving code down to custom kernels. To score 50 recommendations for one member, the team changed SGLang and the FlashInfer attention kernel. All 50 candidates could share the member's context in one forward pass without attending to one another. **Request latency fell by 69%** compared with scoring one candidate at a time with prefix caching enabled.
 
-Switching between two supported backends is a configuration change. The difference shows up when a team wants to ship its own transport. In SGLang 0.5.20, the scheduler [looks up the backend by name](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/managers/scheduler.py#L1459-L1462) in a [fixed list](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L596-L609). [`get_kv_class`](https://github.com/sgl-project/sglang/blob/v0.5.20/python/sglang/srt/disaggregation/utils.py#L635-L698) maps names like Mooncake and NIXL to their sender and receiver classes. Adding a new backend through this path means extending that list and mapping in SGLang.
+[Reflection AI](https://reflection.ai/blog/beam-inference-efficiency) worked with the SGLang team on Beam 1.0. With Unified Memory, global and sliding-window attention share a KV pool. The baseline set aside a fixed amount for each. On a replay of 64 coding-agent sessions with the same GPU memory budget, **P90 TTFT fell from 2.8 s to 1.2 s**.
 
-**If I'm only adding a transport, I prefer vLLM V1.** I'd implement the connector in a separate Python package and set `kv_connector_module_path` and the class name. vLLM [imports the module and looks up the class by name](https://github.com/vllm-project/vllm/blob/v0.29.0/vllm/distributed/kv_transfer/kv_connector/factory.py#L102-L114). As long as the interface covers what we need, there's no registration patch to carry across engine upgrades.
+Both teams measured their own changes within SGLang. [Microsoft AI](https://microsoft.ai/pdf/RL-Infrastructure-at-Microsoft-AI.pdf#page=2) went further and maintains its own SGLang fork for long-running agentic RL workloads. The team accepts the upkeep so it can change the interfaces between the trainer, its Rocket RL framework and the inference engine together.
 
 ## Training and inference
 
