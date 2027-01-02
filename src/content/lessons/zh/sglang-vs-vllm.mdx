@@ -81,21 +81,26 @@ DeepSeek-V4.1-Flash 的 4 组里，SGLang 的三项指标都更好。MiniMax-M3.
 
 ## 从代码架构看二次开发
 
-**做推理系统优化，我会优先选 SGLang。** 这类工作经常要同时改调度和缓存。比如在线服务和离线任务共用一批 GPU。即使在线请求排到了队首，如果上一轮对话的 KV 刚被离线任务挤出显存，用户还是得等模型重算。
+从二次开发来看，这类工作经常要同时改调度和缓存。比如在线服务和离线任务共用一批 GPU，PD分离根据真实用户流量进行改进与重新设计，或者不同前后端的接入等等。在这一方面，我认为SGLang提供了更好的抽象架构。因为很多推理系统开发者想修改的东西，SGLang都单独抽象成了可替换的策略。
 
-我喜欢 SGLang 把这两条规则单独拆出来的做法。谁先跑？[SchedulePlanner](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/planner.py#L197-L266) 查好前缀，[Ranker](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/rankers/base.py#L42-L67) 只管给请求排序。显存满了先淘汰哪段 KV？基数树找出可以安全回收的节点，[淘汰策略](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/evict_policy.py#L42-L48)给它们打分。试一个新的打分公式，前缀匹配和[显存回收](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/unified_cache/components/full.py#L188-L200)的代码都能沿用。
+拿混合模型的前缀缓存举个例子。两个请求的前 8,192 个 token 完全相同。全注意力层的 KV 都在，循环层最后一份可用的状态快照却停在第 4,096 个 token。光靠 KV 恢复不了第 8,192 个 token 处的循环状态，**模型得从第 4,097 个 token 接着算**。
+
+SGLang 团队设计的 [Unified Radix Cache（统一基数树）](../unified-radix-cache/) 把 KV 和状态快照挂在同一棵树上。树负责找公共前缀，各个组件判断能不能从这个节点继续算。以后模型多了一种状态，就给它[实现一个组件](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/unified_cache/components/README.md#design-goals)，查找前缀、拆分节点的代码可以沿用。
+
+[Unified Memory](../unified-memory/) 让 KV 和循环状态共用一块显存。输入越长，KV 越大。短请求同时跑得越多，需要的状态槽位就越多。两边可以按需分配，不用在启动时固定两者的显存比例。
 
 <div class="svv-architecture">
 
-| 开发任务 | SGLang 1.0.1 | vLLM V1 0.36.0 |
+| 混合模型缓存 | SGLang 1.0.1 | vLLM V1 0.36.0 |
 | --- | --- | --- |
-| 请求调度 | [9 种内置策略](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/policy.py#L4-L15)共用一个 Planner | [先到先服务或按优先级](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/config/scheduler.py#L201-L222)，也可以[自定义调度器](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/config/scheduler.py#L329-L354) |
-| GPU 缓存淘汰 | Radix Cache 针对不同场景提供 [7 种策略](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/docs/advanced_features/radix_eviction_policy.mdx#L9-L29) | BlockPool 按[淘汰优先级排列空闲块](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/block_pool.py#L834-L873)，分配时[从队首取块](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/block_pool.py#L717-L736) |
-| CPU 模拟 | [Simulator](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/docs/advanced_features/sglang_simulator.mdx#L7-L21) 复用实际的调度器和缓存代码，用预测耗时代替模型前向 | 截至 2027 年 1 月 3 日，[原生模拟器 PR](https://github.com/vllm-project/vllm/pull/47922) 尚未合并 |
+| 前缀复用 | 找[所有组件都能复用的最深节点](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/unified_cache/unified_tree_core.py#L1033-L1084) | 各缓存组分别查块，取[各组都能复用的最长前缀](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/kv_cache_coordinator.py#L734-L802) |
+| 显存分配 | 两类数据从[同一块显存的两端向中间增长](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/kv/memory/arena.py#L1-L14) | 各组从[同一个池里分配等大显存块](https://github.com/vllm-project/vllm/blob/v0.36.0/docs/design/hybrid_kv_cache_manager.md#allocation) |
 
 </div>
 
-我可以在 CPU 上按原来的到达时间回放请求，看看换了策略以后，哪些请求多等了一轮，哪些前缀保住了。筛完方案再上 GPU 测实际延迟。
+有了这两层抽象，就可以像 [SGLang PR #33091](https://github.com/sgl-project/sglang/pull/33091) 那样，**改缓存淘汰的停止条件，沿用原来的前缀匹配逻辑**。给新请求腾空间时，删掉一个叶节点可能同时释放 KV 和状态快照。原来只数释放了多少 KV，空间够了还会继续删。改完后，每删一个节点，分配器就把快照腾出的可用空间也算进去。新请求的 KV 放得下，就停。
+
+[SGLang 团队用一张 RTX 5090 测了 Qwen3.5-4B](https://www.sglang.io/blog/unified-memory#results)，新旧两版都开着 Unified Memory。先缓存 28 段前缀，再给一个 7,000 token 的长请求一次性分配 KV。**改完后能留下 19 段，原来只剩 10 段**。如果按 2,048 个 token 分块做 prefill，两版都留下 17 段。
 
 调度器选好请求后，SGLang 在进程内把 batch 交给 [Worker](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/tp_worker.py#L683-L722)。vLLM 由 [EngineCore 下发计划](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/engine/core.py#L699-L714)，各个 Worker [更新本地的请求状态](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/worker/gpu/model_runner.py#L1424-L1436)。
 

@@ -83,21 +83,26 @@ On 32 GB300s at 950 concurrent requests, P95 TTFT was 5.29 s for SGLang and 8.87
 
 ## How the architecture affects development
 
-**For inference system optimization, I'd start with SGLang.** Scheduling and caching often need to change together. Suppose interactive requests and offline jobs share the same GPUs. An interactive request can jump to the front of the queue and still have to wait while the GPU recomputes a conversation that an offline job just evicted.
+When interactive traffic and offline jobs share GPUs, or when I redesign disaggregated prefill and decode around production traffic, I often need to change scheduling and caching together. I prefer SGLang for this work. It lets me replace individual policies as I adapt the engine to a new workload or backend.
 
-SGLang separates these decisions from the work of managing requests and memory. The [planner](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/planner.py#L197-L266) finds the cached prefixes. A [ranker](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/rankers/base.py#L42-L67) uses those matches to order requests. The radix tree tracks which nodes are safe to evict. An [eviction policy](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/evict_policy.py#L42-L48) scores those candidates. If I want to try a different scoring rule, I can reuse the prefix lookup and [memory reclamation code](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/unified_cache/components/full.py#L188-L200).
+Consider a hybrid model with full attention and recurrent layers. Two requests share their first 8,192 tokens. The attention layers have KV for all of them, but the last available recurrent state is at token 4,096. The KV alone can’t reconstruct that state at token 8,192. **The model has to resume at token 4,097.**
+
+SGLang’s [Unified Radix Cache](../unified-radix-cache/) stores both kinds of data on one prefix tree. Each component checks whether it can resume at a given node. A new state type can [supply its own checks](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/unified_cache/components/README.md#design-goals) and reuse the code that walks and splits the tree.
+
+[Unified Memory](../unified-memory/) lets KV and recurrent states share GPU memory. A long prompt needs more KV space. Many short requests running at once need more state slots. Both can draw on the same free space as the workload changes.
 
 <div class="svv-architecture">
 
-| Task | SGLang 1.0.1 | vLLM V1 0.36.0 |
+| Hybrid cache | SGLang 1.0.1 | vLLM V1 0.36.0 |
 | --- | --- | --- |
-| Order requests | [Nine built-in policies](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/schedule_policies/policy.py#L4-L15) share a planner | [FCFS or priority](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/config/scheduler.py#L201-L222), with an option to supply a [custom scheduler](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/config/scheduler.py#L329-L354) |
-| Evict GPU KV | [Seven documented policies](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/docs/advanced_features/radix_eviction_policy.mdx#L9-L29) for the radix cache | BlockPool [orders free blocks](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/block_pool.py#L834-L873) and [reuses them from the head](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/block_pool.py#L717-L736) |
-| Test a policy on CPU | [Simulator](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/docs/advanced_features/sglang_simulator.mdx#L7-L21) runs the serving scheduler and KV cache with a latency model for the forward pass | The [native simulation proposal](https://github.com/vllm-project/vllm/pull/47922) was still open on January 3, 2027 |
+| Where to resume | Deepest [tree node that passes every check](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/unified_cache/unified_tree_core.py#L1033-L1084) | Longest prefix [all cache groups accept](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/core/kv_cache_coordinator.py#L734-L802) |
+| GPU memory | The pools [grow toward each other](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/mem_cache/kv/memory/arena.py#L1-L14) in one buffer | Groups share a [pool of equal-sized blocks](https://github.com/vllm-project/vllm/blob/v0.36.0/docs/design/hybrid_kv_cache_manager.md#allocation) |
 
 </div>
 
-I can replay a trace on the CPU with the original arrival times, check which requests waited an extra round and see which prefixes survived. Then I measure the most promising policies on GPUs.
+[SGLang PR #33091](https://github.com/sgl-project/sglang/pull/33091) shows how to change **when eviction stops** while keeping prefix matching intact. Evicting one leaf can free both KV and a checkpoint. When a new request needed KV space, the cache used to count only the KV it freed. It could keep evicting prefixes even after the request fit. The allocator now checks after each eviction, counting any space it can reclaim from checkpoints too.
+
+In the [SGLang team’s test](https://www.sglang.io/blog/unified-memory#results) on Qwen3.5-4B and one RTX 5090, both versions used Unified Memory. After a single allocation for a 7,000-token prompt, **19 of 28 cached prefixes survived, up from 10**. With prefill split into chunks of up to 2,048 tokens, both versions kept 17.
 
 The diagram shows how a decision reaches the GPU. Each SGLang scheduler passes its batch to [a worker in the same process](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/srt/managers/tp_worker.py#L683-L722). In vLLM, [EngineCore sends a plan](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/engine/core.py#L699-L714) to workers that [maintain their own request state](https://github.com/vllm-project/vllm/blob/v0.36.0/vllm/v1/worker/gpu/model_runner.py#L1424-L1436).
 
